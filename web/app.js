@@ -90,11 +90,13 @@ function render(changedIds = new Set()) {
       el.className = 'card';
       el.dataset.id = p.productId;
       // La imagen se muestra como blob: "Copiar dirección de imagen" no revela la URL del almacén
-      el.innerHTML = '<div class="pic"><img alt="" draggable="false"><span class="note"></span></div><div class="meta"><span class="name"></span><span class="ver"></span></div>';
+      // .ph: tarjeta genérica (solo CSS) para cuando no hay ninguna imagen del producto y no se puede bajar
+      el.innerHTML = '<div class="pic"><img alt="" draggable="false"><div class="ph"><b></b><i></i><span>Imagen no disponible</span></div><span class="note"></span></div><div class="meta"><span class="name"></span><span class="ver"></span></div>';
       el.querySelector('img').addEventListener('contextmenu', (e) => e.preventDefault());
       grid.append(el);
     }
     el.querySelector('.name').textContent = p.name;
+    el.querySelector('.ph b').textContent = p.name;
     el.querySelector('.ver').textContent = `v${p.imageVersion}`;
     const img = el.querySelector('img');
     img.alt = p.name;
@@ -182,7 +184,7 @@ async function showImage(img, p) {
     img.src = URL.createObjectURL(blob);
     if (previous.startsWith('blob:')) URL.revokeObjectURL(previous);
     if (card?.classList.contains('stale')) log(`${p.productId} v${p.imageVersion}: imagen cargada al reintentar`);
-    card?.classList.remove('stale');
+    card?.classList.remove('stale', 'noimg');
     delete img.dataset.tries;
   } catch (err) {
     if (img.dataset.v !== String(p.imageVersion) || !img.isConnected) return;
@@ -195,7 +197,8 @@ async function showImage(img, p) {
       const old = await previousCachedBlob(p).catch(() => null);
       if (old && !img.src && img.dataset.v === String(p.imageVersion)) img.src = URL.createObjectURL(old);
     }
-    if (note) note.textContent = img.src ? 'imagen anterior · reintentando' : 'imagen no disponible · reintentando';
+    if (note) note.textContent = img.src ? 'imagen anterior · reintentando' : 'reintentando';
+    card?.classList.toggle('noimg', !img.src);
     log(`no se pudo cargar ${p.productId} v${p.imageVersion}: ${err.message} · reintento en ${wait} s`);
     img._retry = setTimeout(() => {
       const now = products.get(p.productId);

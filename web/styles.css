@@ -35,3 +35,9 @@ body[class*="store-"] header { border-top:8px solid var(--store); background:var
 .card .pic { position:relative; }
 .card .note { display:none; position:absolute; left:8px; bottom:8px; padding:3px 8px; border-radius:6px; background:#fff3c4; color:#3d3200; font-size:12px; }
 .card.stale .note { display:block; }
+.card .ph { display:none; position:absolute; inset:0; padding:18px 20px; color:#fff; background:linear-gradient(135deg,#5b6b7f,#8c9aab); flex-direction:column; }
+.card .ph b { font-size:20px; font-weight:600; }
+.card .ph i { width:40px; height:30px; margin-top:14px; border-radius:5px; background:rgba(255,255,255,.25); }
+.card .ph span { margin-top:auto; margin-bottom:30px; font-size:12px; opacity:.8; }
+.card.noimg .ph { display:flex; }
+.card.noimg img { visibility:hidden; }

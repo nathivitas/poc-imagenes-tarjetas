@@ -464,15 +464,14 @@ class _CardImageState extends State<_CardImage> {
         ? null
         : shown != null
             ? 'imagen anterior · reintentando'
-            : 'imagen no disponible · reintentando';
+            : 'reintentando'; // la tarjeta genérica ya dice «Imagen no disponible»
     return Stack(fit: StackFit.expand, children: [
       if (shown != null)
         Image.memory(shown, fit: BoxFit.cover, gaplessPlayback: true)
+      else if (_failed)
+        _PlaceholderCard(name: widget.card.name)
       else
-        ColoredBox(
-          color: const Color(0xFFE9ECEF),
-          child: _failed ? const Center(child: Icon(Icons.cloud_off_outlined, color: Colors.black45)) : null,
-        ),
+        const ColoredBox(color: Color(0xFFE9ECEF)), // descargando
       if (note != null)
         Positioned(
           left: 8,
@@ -486,6 +485,41 @@ class _CardImageState extends State<_CardImage> {
           ),
         ),
     ]);
+  }
+}
+
+/// Tarjeta genérica para cuando no hay ninguna imagen del producto en el equipo y no se puede descargar
+/// (primera apertura con el backend caído). La dibuja la app: no se empaqueta ninguna imagen.
+class _PlaceholderCard extends StatelessWidget {
+  const _PlaceholderCard({required this.name});
+  final String name;
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(colors: [Color(0xFF5B6B7F), Color(0xFF8C9AAB)], begin: Alignment.topLeft, end: Alignment.bottomRight),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(name, style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 14),
+          Container(
+            width: 40,
+            height: 30,
+            decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(5)),
+          ),
+          const Spacer(),
+          const Row(children: [
+            Icon(Icons.cloud_off_outlined, color: Colors.white70, size: 16),
+            SizedBox(width: 6),
+            Text('Imagen no disponible', style: TextStyle(color: Colors.white70, fontSize: 12)),
+          ]),
+          const SizedBox(height: 30),
+        ]),
+      ),
+    );
   }
 }
 

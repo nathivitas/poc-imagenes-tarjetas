@@ -702,6 +702,7 @@ El teléfono y el despliegue de Firebase escuchan **el mismo catálogo** de Fire
 | C | **Cerrar y reabrir con el backend caído** (después de B, sin levantarlo) | Al recargar, sigue la versión anterior, marcada | Al reabrir, sigue la versión anterior (leída del disco), marcada |
 | D | **Abrir sin internet** una app que ya se usó | Abre con el catálogo y las imágenes guardados (service worker) | Abre con el catálogo y las imágenes del disco |
 | E | **Primera apertura sin internet** (nada guardado: ventana privada nueva, o en el emulador *Ajustes → Apps → tarjetas_app → Almacenamiento → Borrar datos*) | Sin el service worker instalado, Chrome muestra su página de «sin conexión»: es lo esperado | Mensaje **Sin conexión: todavía no hay tarjetas guardadas en este equipo…**; al volver internet, todo aparece solo |
+| F | **Primera apertura con el backend caído** (nada guardado; internet bien) | **Tarjeta genérica** con el nombre del producto, «Imagen no disponible» y la marca **reintentando**. Al volver el backend, la imagen real aparece sola | Igual |
 
 **Reintentos:** la imagen que no se pudo bajar se reintenta a los 5, 15, 30 y 60 s, y después cada 60 s. Al volver internet se reintenta enseguida. Si lo que volvió es solo el backend (internet nunca se cortó), la imagen llega en el próximo reintento: hasta 60 s.
 
@@ -715,6 +716,7 @@ El teléfono y el despliegue de Firebase escuchan **el mismo catálogo** de Fire
 | Lo mismo | Web | Seguía la imagen anterior pero con el número de la versión nueva, sin aviso; solo se reintentaba con el próximo cambio del catálogo | Versión anterior marcada y reintentos automáticos |
 | Al reabrir con el backend caído | Web y Flutter | La caché ya había borrado la versión anterior (el catálogo decía que había una nueva): la tarjeta quedaba sin imagen | La versión anterior se conserva hasta que la nueva esté guardada, y se muestra al reabrir |
 | Primera apertura sin internet | Flutter | «No hay tarjetas activas para este canal», como si el catálogo estuviera vacío | «Sin conexión: todavía no hay tarjetas guardadas en este equipo…» |
+| Primera apertura con el backend caído | Web y Flutter | Un recuadro gris vacío (Flutter: un ícono de nube tachada) | **Tarjeta genérica** dibujada por la app (degradado gris, nombre del producto, «Imagen no disponible»). No es una imagen empaquetada: la app no trae ninguna |
 | Sin internet en modo documento | Web | Remote Config llenaba el registro con un error largo y repetido | Sin conexión no se anota; al volver se reconecta |
 
 Las pruebas de la caché en disco de Flutter suman un caso: conserva la versión anterior mientras la nueva no está en disco, la entrega al reabrir y la borra cuando llega la nueva (`flutter test`: 6 de 6).
@@ -730,6 +732,7 @@ Medido con la app web en un navegador sin ventana y la app Flutter en el emulado
 | C. Reabrir con el backend caído | Versión anterior marcada (de la caché) | Versión anterior marcada (del disco) |
 | D. Abrir sin internet | Abre con todo lo guardado | Abre con todo lo guardado (sección 9.4) |
 | E. Primera apertura sin internet | Página de Chrome sin conexión: es el comportamiento normal del navegador sin service worker instalado (no se midió) | Mensaje de sin conexión; al volver internet cargaron las 3 tarjetas |
+| F. Primera apertura con el backend caído | Tarjetas genéricas; al volver el backend, las imágenes reales en ~17 s (segundo reintento) | Tarjetas genéricas; al volver el backend, las imágenes reales solas |
 | Después de recuperarse | En la caché queda solo la versión vigente | En el disco queda solo la versión vigente |
 
 | | |
@@ -740,4 +743,6 @@ Medido con la app web en un navegador sin ventana y la app Flutter en el emulado
 | Teléfono, el backend vuelve (B) | Teléfono, reabierto con el backend caído (C) |
 | ![Teléfono, primera apertura sin internet: mensaje de sin conexión](img/fallas/android-c1-primera-sin-red.png) | ![Teléfono, al volver internet: aparecen las tarjetas](img/fallas/android-c2-vuelve-red.png) |
 | Teléfono, primera apertura sin internet (E) | Teléfono, vuelve internet (E) |
+| ![App web, primera apertura con el backend caído: tarjetas genéricas](img/fallas/web-primera-backend-caido.png) | ![Teléfono, primera apertura con el backend caído: tarjetas genéricas](img/fallas/android-primera-backend-caido.png) |
+| App web, primera apertura con el backend caído (F) | Teléfono, primera apertura con el backend caído (F) |
 
