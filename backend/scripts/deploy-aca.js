@@ -214,7 +214,8 @@ if (!current || o['sync-env']) {
   }
   template.containers[0].env = env;
   await arm('PATCH', `${appPath}${v('2024-03-01')}`, { properties: { template } });
-  console.log(`✔ Container App ${o.name}: imagen nueva (variables de Azure sin cambios)`);
+  const n = Object.keys(overrides).length;
+  console.log(`✔ Container App ${o.name}: imagen nueva (${n ? `${n} variables de --set aplicadas; ` : ''}las demás variables de Azure, sin cambios)`);
 }
 await waitReady(appPath, '2024-03-01', 'la nueva revisión');
 const fqdn = (await get(appPath, '2024-03-01')).properties.configuration.ingress.fqdn;

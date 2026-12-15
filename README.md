@@ -2,19 +2,26 @@
 
 Un **portal** publica la foto de una tarjeta. El **Backend Canales** la valida, la guarda en **Cloud Storage de Firebase** o en **Azure Blob Storage** (se elige con `IMAGE_STORE`) y actualiza el catálogo en **Firestore**. La **app web** y la **app Flutter** cambian la imagen en pantalla al instante, sin polling.
 
-Los resultados, costos, comparativa y escalabilidad están en el informe [docs/resultados-poc.html](docs/resultados-poc.html), también en PDF en [docs/](docs/).
+Los dos almacenes son **privados**: el enlace directo a una imagen no funciona. La app pide al backend una **URL firmada que caduca** (10 minutos), y el backend solo la entrega si la solicitud trae un token de **App Check**. La app muestra la imagen como `blob:`, así que «Copiar dirección de imagen» no revela ninguna URL útil.
+
+La app y las imágenes son **independientes**: las fotos no viajan dentro de la app, así que cambiar una tarjeta no requiere publicar la app. Y **no hay polling**: la app espera el aviso de Firestore.
+
+La arquitectura, el stack, los escenarios con sus diagramas, los costos y la hoja de ruta (incluido el escenario ideal con Front Door Premium y por qué se descarta por ahora) están en el informe [docs/resultados-poc.html](docs/resultados-poc.html), también en PDF en [docs/](docs/).
 
 ```
-Portal (admin.html) ──token Entra ID──▶ Backend Canales (Node/Express)
-  simula PowerApps                        ├─▶ Imágenes             cards/<id>/v<N>-<huella>.webp  (inmutable, caché 1 año)
+Portal (admin.html) ──token Entra ID──▶ Backend Canales (Node/Express, Azure Container Apps)
+  simula PowerApps                        ├─▶ Imágenes        cards/<id>/v<N>-<huella>.webp  (privadas, inmutables)
                                           │     IMAGE_STORE=firebase (Cloud Storage) | azure (Blob)
-                                          ├─▶ Firestore            catálogo + auditoría (una transacción)
-                                          └─▶ Remote Config        catalog_version (señal)
+                                          ├─▶ Firestore       catálogo + auditoría (una transacción)
+                                          └─▶ Remote Config   catalog_version (señal)
 App web (index.html) y app Flutter (mobile/)
-  ◀── aviso en vivo por listener de Firestore ── descargan solo la versión nueva de la imagen
+  ◀── aviso en vivo por listener de Firestore (sin polling)
+  ──▶ GET /images/url + token App Check ──▶ URL firmada (10 min) ──▶ descarga solo la versión nueva
 ```
 
-Esta guía está escrita para **Windows 10/11 con PowerShell**. Todos los comandos se ejecutan desde la carpeta del proyecto.
+**Compatibilidad:** esta es una versión compatible con **Windows 10/11** (PowerShell; las secciones 1 a 9 de esta guía) y con **macOS** (Terminal; ver [Ejecutar en macOS](#ejecutar-en-macos)). Los scripts son los mismos en ambos sistemas. Todos los comandos se ejecutan desde la carpeta del proyecto.
+
+Autor: **nathivitas**.
 
 ---
 
@@ -107,14 +114,16 @@ Omite este paso si el proyecto ya está funcionando.
 
 ```powershell
 npx firebase deploy --only firestore:rules --project <project-id>
-npx firebase deploy --only storage --project <project-id>    # solo con IMAGE_STORE=firebase
+npx firebase deploy --only storage --project <project-id>    # Firebase Storage privado (storage.rules)
 npm run setup:cors    # antes de publicar imágenes: ver la nota de abajo
 npm run seed          # carga 3 tarjetas de prueba
 ```
 
 Para usar `IMAGE_STORE=firebase` el proyecto necesita el **plan Blaze** y Storage activado: Consola de Firebase → Storage → Comenzar → región `us-central1`, `us-east1` o `us-west1` (incluyen descarga sin costo) → modo producción.
 
-> **CORS antes de publicar:** las imágenes se guardan en caché un año. Si un navegador descarga una imagen antes de configurar CORS, guarda una copia sin cabeceras CORS que ni la app web ni Flutter pueden mostrar, y no la vuelve a pedir. `Ctrl + Shift + R` **no basta**: las imágenes se piden después de cargar la página, así que siguen saliendo de la caché. Para arreglarlo en un navegador: abre DevTools (`F12`), haz clic derecho en el botón de recargar y elige **Vaciar caché y volver a cargar de manera forzada** (*Empty Cache and Hard Reload*). Para arreglarlo en todos los navegadores: publica una versión nueva de la tarjeta; la URL nueva no está en ninguna caché.
+> **CORS:** las apps descargan la imagen con `fetch` desde la URL firmada, así que el almacén necesita CORS (`setup:cors`). Sin él, la app muestra la imagen rota y el registro de eventos dice "no se pudo cargar…".
+>
+> **Almacén privado:** `setup:azure` deja la cuenta y el contenedor sin acceso anónimo, y `storage.rules` bloquea la lectura en Firebase. Para comprobarlo: `npm run check:rules`.
 
 ## 7. Ejecutar la demo
 
@@ -142,6 +151,7 @@ La misma app en Flutter: hoy corre en Chrome y el mismo código sirve para iOS y
 
 ```powershell
 npm run mobile:config          # genera mobile/config.json desde .env (fuera de git)
+# contra un despliegue en Azure:  npm run mobile:config -- --backend https://poc-tarjetas-azure.<...>.azurecontainerapps.io --prefix azure_
 cd mobile
 flutter pub get
 flutter run -d web-server --web-port 5050 --dart-define-from-file=config.json
@@ -188,7 +198,7 @@ Despliega el backend (con la app web y el portal) dos veces, con imágenes en al
 
 El portal y la app muestran la franja, la etiqueta y el catálogo de su despliegue, y el título de la pestaña empieza con `[AZURE]` o `[FIREBASE]`. Lo que se publica en un portal solo aparece en la app del mismo despliegue.
 
-**Requisitos:** los pasos 4 y 5 hechos (`az login` y `npx firebase login`), `service-account.json` en la carpeta y `setup:azure` ejecutado. No hace falta Docker: la imagen se compila en Azure.
+**Requisitos:** los pasos 4 y 5 hechos (`az login` y `npx firebase login`), `service-account.json` en la carpeta y `setup:azure` ejecutado. No hace falta Docker: la imagen se compila en Azure. Los dos almacenes son privados en ambos despliegues: cada Container App firma las URL (Firebase con la cuenta de servicio, Azure con la identidad administrada).
 
 **Primera vez** (las reglas de Firestore permiten leer los dos catálogos):
 
@@ -226,6 +236,49 @@ Por defecto escala a cero cuando nadie lo usa (`--min-replicas 0`): el primer ac
 
 ---
 
+## Ejecutar en macOS
+
+Los pasos son los mismos que en Windows; cambian la instalación de los requisitos y la forma de escribir algunas variables. Usa la app **Terminal** (zsh).
+
+**1. Requisitos** (una sola vez, con [Homebrew](https://brew.sh)):
+
+```bash
+brew install node@22 git azure-cli
+brew link --overwrite node@22        # si `node -v` no muestra v22 o superior
+brew install --cask flutter          # opcional: app Flutter
+brew install openjdk@21              # opcional: modo sin nube (emuladores)
+node -v && az version && flutter --version
+```
+
+No hace falta `Set-ExecutionPolicy`: eso solo aplica a PowerShell.
+
+**2. Proyecto en una carpeta local** (no en *Escritorio* ni *Documentos* si iCloud los sincroniza):
+
+```bash
+mkdir -p ~/dev && cd ~/dev
+git clone https://github.com/nathivitas/poc-imagenes-tarjetas.git
+cd poc-imagenes-tarjetas
+npm install
+```
+
+Copia `service-account.json` y `.env` a la carpeta (sección 3) y protégelos: `chmod 600 service-account.json .env`.
+
+**3. Iniciar sesión, configurar y ejecutar:** los mismos comandos de las secciones 4 a 9 (`npx firebase login`, `az login …`, `npm run setup:…`, `npm start`). Diferencias con PowerShell:
+
+| En PowerShell (Windows) | En Terminal (macOS) |
+|---|---|
+| `Copy-Item .env.example .env` | `cp .env.example .env` |
+| `$env:IMAGE_STORE="azure"; npm run seed` | `IMAGE_STORE=azure CATALOG_PREFIX=azure_ npm run seed` |
+| `$env:PORT=3001; npm start` | `PORT=3001 npm start` |
+| `$env:ACCESS_TOKEN = az account get-access-token … -o tsv` | `export ACCESS_TOKEN=$(az account get-access-token … -o tsv)` |
+| `Ctrl + Shift + R` / `F12` | `Cmd + Shift + R` / `Cmd + Option + I` |
+
+**App Flutter en macOS:** igual que la sección 7.1 (`flutter run -d web-server --web-port 5050 …`). Para iOS hace falta además Xcode (`xcode-select --install` y la app desde la App Store); `flutter doctor` dice qué falta.
+
+**Puerto ocupado:** `lsof -i :3000` muestra qué proceso lo usa.
+
+---
+
 ## Si quien ejecuta es otra persona
 
 Cada servicio necesita que le den acceso a su cuenta:
@@ -252,8 +305,9 @@ Con `service-account.json` y `.env` copiados, la otra persona solo necesita el a
 | El portal dice "Inicia sesión con Microsoft" después de publicar | El token venció: vuelve a iniciar sesión |
 | La app muestra **App Check: sin token** | El dominio no está permitido en la clave (`npm run setup:appcheck -- --domain <dominio>`), o un bloqueador de anuncios impide cargar reCAPTCHA |
 | `413 · La imagen supera el máximo de 500 KB` | Exporta la imagen en WebP o JPEG, o sube `MAX_IMAGE_BYTES` en `.env` |
-| La app Flutter muestra un ícono de imagen rota y la app web sí ve la imagen | Falta CORS: `npm run setup:cors`. Luego, en la pestaña de Flutter, DevTools (`F12`) → clic derecho en recargar → **Vaciar caché y volver a cargar de manera forzada** |
-| La app web muestra una imagen rota (solo el texto alternativo) aunque la URL abre bien | El navegador guardó esa versión antes de configurar CORS (ver nota de la sección 6). Vacía la caché como se indica ahí, o publica una versión nueva de la tarjeta |
+| La app muestra la imagen rota y el registro dice `Solicitud sin App Check válido` | El token de App Check falló: dominio no permitido en la clave (`setup:appcheck -- --domain`) o un bloqueador de anuncios impide reCAPTCHA. Para probar sin App Check: `IMAGE_APPCHECK=monitor` |
+| La app muestra la imagen rota y el registro dice `imagen HTTP 403` o `Failed to fetch` | Falta CORS en el almacén (`npm run setup:cors`) o la URL firmada caducó: recarga la página |
+| Publicar con `IMAGE_STORE=azure` funciona pero las URL dan `AuthorizationPermissionMismatch` | La identidad no puede pedir la clave de delegación: necesita **Storage Blob Data Contributor** en la cuenta |
 | `npm` o `git` se cuelgan, `short read while indexing`, `SemVer is not a constructor` o archivos vacíos | El proyecto está en una carpeta sincronizada (OneDrive o iCloud) que dejó archivos como marcadores. Muévelo a `C:\dev` (sección 2) y ejecuta `npm ci` |
 | Publicar con `IMAGE_STORE=firebase` responde `bucket does not exist` | Storage no está activado o falta el plan Blaze (sección 6) |
 
@@ -291,6 +345,9 @@ Todas las rutas requieren un token de Entra ID con el rol `CardImages.Publish`.
 | `PATCH` | `/api/cards/:productId` | JSON `{ name?, channels? }` |
 | `POST` | `/api/cards/:productId/retire` · `/reactivate` | Cambia el estado; nunca borra archivos |
 | `GET` | `/api/audit?productId=` | Quién publicó qué y cuándo |
+| `GET` | `/images/url?productId=&v=` | **Para las apps** (sin Entra ID): URL firmada de la imagen vigente. Exige el token de App Check en la cabecera `X-Firebase-AppCheck` y limita las solicitudes por IP |
+
+`/api/cards` incluye `previewUrl`, una URL firmada para la miniatura del portal.
 
 Reglas de imagen:
 
@@ -314,15 +371,20 @@ Ver `.env.example`. Las principales:
 - `IMAGE_PUBLIC_BASE_URL`: vacía hoy. Con Front Door, se pone su URL y no cambia el código.
 - `CATALOG_PREFIX`: prefijo de las colecciones del catálogo (`azure_` en el despliegue de Azure). Vacío = `cardProducts`.
 - `FIREBASE_SERVICE_ACCOUNT_JSON`: el contenido de `service-account.json`, en lugar del archivo. Es como lo recibe el Container App (como secreto).
+- `SIGNED_URL_TTL_SECONDS` (600): vida de cada URL firmada.
+- `IMAGE_APPCHECK` (`enforce`): App Check en `/images/url`. `monitor` registra sin bloquear; `off` lo apaga.
+- `IMAGE_RATE_PER_MINUTE` (120): URL por minuto y por IP.
 
 ### Seguridad de la PoC
 
-- Cloud Storage de Firebase: `storage.rules` permite leer `cards/` y no permite escribir desde clientes; solo el backend escribe, con la cuenta de servicio.
-- La cuenta de Azure tiene las **claves compartidas desactivadas**: solo se accede con identidad de Entra ID.
-- El contenedor permite leer una imagen conociendo su URL, pero no listar el contenido ni escribir.
+- **Almacenes privados.** Cloud Storage de Firebase: `storage.rules` niega toda lectura y escritura desde clientes. Azure: cuenta sin acceso anónimo y contenedor privado. Solo el backend escribe.
+- **URL firmadas que caducan.** Firebase: URL firmada V4, firmada con la cuenta de servicio. Azure: SAS de delegación de usuario, firmada con una clave que entrega Entra ID (la cuenta tiene las **claves compartidas desactivadas**). Solo lectura, de un archivo, por `SIGNED_URL_TTL_SECONDS`.
+- **Solo la app oficial pide URL.** `/images/url` exige App Check, entrega solo la versión vigente de productos activos (no sirve para ver arte sin publicar) y limita por IP.
+- **Sin URL en la página.** La app web muestra la imagen como `blob:` y la app Flutter la dibuja en un canvas: no hay dirección que copiar. Quien abra DevTools puede ver una URL firmada, pero caduca a los 10 minutos.
+- **Caché intacta.** La app guarda cada versión con su ruta como clave (Cache Storage en web, memoria en Flutter), y el backend reutiliza cada URL mientras le quede la mitad de su vida: cada versión se descarga una vez por dispositivo.
 - **Nombres no adivinables**: cada archivo se llama `v<N>-<huella>.<ext>`, con 32 caracteres hexadecimales (128 bits) del SHA-256 de la imagen. Conocer el producto y la versión no basta para deducir la URL; `test:e2e` lo verifica. Así no se puede ver el arte de una tarjeta antes de que el catálogo la publique.
 - Si hay imágenes publicadas con el esquema antiguo (`vN.ext`), `npm run migrate:images` las vuelve a publicar como una versión nueva con nombre no adivinable. El mismo comando mueve las imágenes vigentes entre Azure y Firebase cuando cambia `IMAGE_STORE`. Las apps reciben el cambio en vivo. Los archivos antiguos no se borran.
-- Lectura pública por URL: es aceptable para arte de marketing. Si Seguridad exige un contenedor privado, ver la Opción B (Front Door Premium con Private Link); solo cambia `IMAGE_PUBLIC_BASE_URL`.
+- **Escenario ideal (más caro): Front Door Premium con WAF y Private Link.** El almacenamiento queda sin acceso desde Internet y solo Front Door lo lee. En Front Door se ponen reglas: limitar por origen o por cabecera, frenar bots y limitar la cantidad de solicitudes. Mantiene la caché y la CDN, pero cuesta unos US$ 330 al mes de base. Con Azure Blob usa Private Link; con Firebase, Front Door va delante de un balanceador de Google Cloud con Cloud CDN y Cloud Armor (Private Link no llega a Google Cloud). Detalle en el informe, sección *Escenario ideal*.
 - Azure CLI está **preautorizado** como cliente de la API para obtener tokens de prueba sin navegador:
   ```powershell
   $env:ACCESS_TOKEN = az account get-access-token --scope "api://<ENTRA_CLIENT_ID>/access_as_user" --query accessToken -o tsv
@@ -344,7 +406,8 @@ La app obtiene un token antes de leer Firestore y muestra el estado en el panel:
 - **Modo monitoreo** (el de la PoC): Firestore registra las solicitudes verificadas y no verificadas, pero no bloquea ninguna. Las métricas están en Consola de Firebase → App Check → APIs.
 - **Modo aplicación**: `npm run setup:appcheck -- --enforce` rechaza las solicitudes sin token. Ojo: `check:rules` y `test:e2e` dejarían de funcionar contra el proyecto real, porque corren desde Node sin App Check. Para volver: ejecutar `setup:appcheck` sin `--enforce`.
 - Para un dominio real: `npm run setup:appcheck -- --domain canales.banco.com`.
-- App Check protege los servicios de Firebase (Firestore). **No protege las imágenes** (las URL públicas de Storage o Azure Blob): para eso hacen falta los nombres no adivinables, o Front Door con WAF.
+- App Check protege Firestore (en modo monitoreo) y el pedido de URL de imágenes (`/images/url`, exigido con `IMAGE_APPCHECK=enforce`). Un `<img>` no puede enviar el token: por eso se exige al pedir la URL firmada y no al descargar el archivo.
+- **Firebase Remote Config** es otra herramienta, no la configuración del proyecto: el backend publica ahí `catalog_version` (o `azure_catalog_version`) como señal del catálogo. La configuración de Firebase del proyecto está versionada en `firebase.json`, `.firebaserc`, `firestore.rules` y `storage.rules`.
 - La app Flutter usa el mismo App Check en web. En iOS y Android se usan App Attest y Play Integrity, que no tienen costo; en web cada verificación de reCAPTCHA se cobra (ver el informe en `docs/`).
 
 ### Cobertura de los escenarios de la PoC
@@ -359,4 +422,5 @@ La app obtiene un token antes de leer Firestore y muestra el estado en el panel:
 | 6 | Escribir desde un cliente | `check:rules` |
 | 7 | Solicitud sin App Check | `check:rules` y `test:e2e` usan el SDK desde Node, sin App Check: aparecen como **no verificadas** en las métricas. La app web aparece como verificada |
 | 8 | La web refleja el cambio | La demo: app web y app Flutter |
-| 9 | Rama B (Front Door) | Pendiente: solo cambia `IMAGE_PUBLIC_BASE_URL` |
+| 9 | Rama B (Front Door) | Pendiente por costo: solo cambia `IMAGE_PUBLIC_BASE_URL` (ver *Escenario ideal* en el informe) |
+| 10 | Imágenes privadas | `check:rules` (lectura sin firma rechazada) y `test:e2e` (enlace directo rechazado, sin App Check → 401, la URL firmada descarga) |

@@ -6,9 +6,12 @@ import { HttpError } from './errors.js';
 import { requirePublisher } from './auth.js';
 import { imageStore } from './imageStore.js';
 import { publishImage, updateProduct, listProducts, listAudit } from './catalog.js';
+import { imageUrlHandler, requireAppCheck, rateLimit, signedUrlFor } from './imageAccess.js';
 
 const app = express();
 app.disable('x-powered-by');
+// Detrás del proxy de Azure Container Apps: la IP real llega en X-Forwarded-For (límite por IP)
+app.set('trust proxy', 1);
 app.use(express.json({ limit: '32kb' }));
 
 // +1 byte sobre el máximo: así multer corta antes y la validación responde 413 con detalle
@@ -22,11 +25,33 @@ const actorOf = (req) => ({ id: req.user.id, name: req.user.name, source: req.us
 
 app.get('/healthz', (_req, res) => res.json({ ok: true, authMode: config.authMode }));
 
+// URL firmada y temporal de la imagen vigente de un producto (la usan las apps; el almacén es privado)
+// CORS: la app Flutter web corre en otro origen. Lo que protege es App Check, no el origen.
+app.use('/images', (req, res, next) => {
+  res.set({ 'access-control-allow-origin': '*', 'access-control-allow-headers': 'X-Firebase-AppCheck', 'access-control-max-age': '600' });
+  if (req.method === 'OPTIONS') return res.sendStatus(204);
+  next();
+});
+app.get('/images/url', rateLimit(), requireAppCheck(), wrap(imageUrlHandler));
+
+// Solo con el emulador de Storage, que no firma URL: el backend sirve la imagen
+if (config.storageEmulatorHost) {
+  app.get('/emulator-images/*path', wrap(async (req, res) => {
+    const { buffer, contentType, cacheControl } = await imageStore.download(req.params.path.join('/'));
+    res.type(contentType).set('cache-control', cacheControl ?? 'no-store').send(buffer);
+  }));
+}
+
 const api = express.Router();
 api.use(requirePublisher());
 
 // Listado para el portal (galería de PowerApps)
-api.get('/cards', wrap(async (_req, res) => res.json({ items: await listProducts() })));
+api.get('/cards', wrap(async (req, res) => {
+  // previewUrl: URL firmada para la miniatura del portal (el almacén es privado)
+  const items = await listProducts();
+  for (const p of items) if (p.imagePath) p.previewUrl = (await signedUrlFor(p.imagePath, req)).url;
+  res.json({ items });
+}));
 
 // Publicar foto (crea el producto si no existe). multipart/form-data: image, name?, channels?
 api.post('/cards/:productId/image', upload.single('image'), wrap(async (req, res) => {

@@ -1,7 +1,8 @@
 // Crea el almacenamiento de imágenes en Azure (requiere `az login`). Idempotente; funciona en Windows.
 //   npm run setup:azure [-- --region eastus2 --group rg-poc-tarjetas --subscription <id>]
 // - cuenta StorageV2, TLS 1.2, sin claves compartidas (solo Entra ID)
-// - contenedor "card-images": lectura anónima de blobs individuales, sin listado
+// - privado: sin acceso anónimo; las apps leen con SAS de delegación de usuario que firma el backend
+// - contenedor "card-images" sin acceso público
 // - rol Storage Blob Data Contributor para tu usuario (lo usa el backend en local)
 // - escribe IMAGE_STORE, AZURE_STORAGE_ACCOUNT y AZURE_STORAGE_CONTAINER en .env
 import { randomUUID, randomBytes } from 'node:crypto';
@@ -53,7 +54,7 @@ if (!exists) {
     location: o.region, sku: { name: 'Standard_LRS' }, kind: 'StorageV2', tags,
     properties: {
       accessTier: 'Hot', minimumTlsVersion: 'TLS1_2', supportsHttpsTrafficOnly: true,
-      allowBlobPublicAccess: true, allowSharedKeyAccess: false,
+      allowBlobPublicAccess: false, allowSharedKeyAccess: false,
     },
   });
   process.stdout.write('  creando la cuenta');
@@ -77,9 +78,12 @@ try {
 console.log('✔ rol Storage Blob Data Contributor para tu usuario');
 
 // Contenedor (plano de administración: no depende de la propagación del rol)
-await arm('PUT', `${scope}/blobServices/default/containers/${o.container}?api-version=2023-05-01`, { properties: { publicAccess: 'Blob' } });
-console.log(`✔ contenedor ${o.container} (lectura de blobs sin listado)`);
+// Privado también en cuentas creadas antes (que permitían lectura anónima)
+await arm('PATCH', `${scope}?api-version=2023-05-01`, { properties: { allowBlobPublicAccess: false } });
+await arm('PUT', `${scope}/blobServices/default/containers/${o.container}?api-version=2023-05-01`, { properties: { publicAccess: 'None' } });
+console.log(`✔ contenedor ${o.container} privado (las apps usan URL firmadas que caducan)`);
 
-updateEnv({ IMAGE_STORE: 'azure', AZURE_STORAGE_ACCOUNT: account, AZURE_STORAGE_CONTAINER: o.container });
+// IMAGE_STORE solo la primera vez: volver a ejecutar el script no cambia el almacén elegido
+updateEnv({ ...(readEnv('IMAGE_STORE') ? {} : { IMAGE_STORE: 'azure' }), AZURE_STORAGE_ACCOUNT: account, AZURE_STORAGE_CONTAINER: o.container });
 console.log(`✔ .env actualizado → https://${account}.blob.core.windows.net/${o.container}`);
 console.log('  (el rol puede tardar unos minutos en aplicarse la primera vez)');

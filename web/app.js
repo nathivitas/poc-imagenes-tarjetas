@@ -15,6 +15,8 @@ const acStatus = (text, cls = '') => {
   el.textContent = text;
   el.className = cls;
 };
+// Token de App Check para pedir URL de imágenes al backend (null si App Check está apagado)
+let appCheckToken = async () => null;
 if (appCheckSiteKey && !useEmulators) {
   const { initializeAppCheck, ReCaptchaEnterpriseProvider, getToken } =
     await import('https://www.gstatic.com/firebasejs/13.5.1/firebase-app-check.js');
@@ -22,6 +24,7 @@ if (appCheckSiteKey && !useEmulators) {
     provider: new ReCaptchaEnterpriseProvider(appCheckSiteKey),
     isTokenAutoRefreshEnabled: true,
   });
+  appCheckToken = async () => (await getToken(appCheck)).token;
   acStatus('verificando…');
   getToken(appCheck)
     .then(() => acStatus('verificado ✓', 'ok'))
@@ -72,20 +75,19 @@ function render(changedIds = new Set()) {
       el = document.createElement('article');
       el.className = 'card';
       el.dataset.id = p.productId;
-      // crossorigin: la copia en caché queda con cabeceras CORS y sirve también a apps que
-      // leen la imagen por JavaScript (p. ej. Flutter web) en el mismo navegador
-      el.innerHTML = '<img alt="" crossorigin="anonymous"><div class="meta"><span class="name"></span><span class="ver"></span></div>';
+      // La imagen se muestra como blob: "Copiar dirección de imagen" no revela la URL del almacén
+      el.innerHTML = '<img alt="" draggable="false"><div class="meta"><span class="name"></span><span class="ver"></span></div>';
+      el.querySelector('img').addEventListener('contextmenu', (e) => e.preventDefault());
       grid.append(el);
     }
     el.querySelector('.name').textContent = p.name;
     el.querySelector('.ver').textContent = `v${p.imageVersion}`;
     const img = el.querySelector('img');
     img.alt = p.name;
-    // Solo se cambia la imagen si la versión es nueva: la URL versionada la cachea el navegador
+    // Solo se cambia la imagen si la versión es nueva
     if (shownVersion.get(p.productId) !== p.imageVersion) {
       shownVersion.set(p.productId, p.imageVersion);
-      img.src = p.imageUrl;
-      stats.downloads++;
+      showImage(img, p);
     }
     grid.append(el); // mantiene el orden
     if (changedIds.has(p.productId)) {
@@ -97,6 +99,44 @@ function render(changedIds = new Set()) {
   else grid.querySelector('.empty')?.remove();
   $('s-events').textContent = stats.events;
   $('s-downloads').textContent = stats.downloads;
+}
+
+// ---------- imágenes: almacén privado, URL firmada que caduca, caché por versión ----------
+// La clave de caché es la ruta versionada (contenido inmutable): cada versión se descarga una vez
+// por dispositivo. No es una URL real: nunca sale del navegador.
+const imageCache = 'caches' in window ? caches.open('card-images-v1') : Promise.resolve(null);
+
+async function imageBlob(p) {
+  const key = new Request(`/__card-images/${p.imagePath}`);
+  const cache = await imageCache;
+  const hit = await cache?.match(key);
+  if (hit) return hit.blob();
+
+  const token = await appCheckToken().catch(() => null);
+  const res = await fetch(`/images/url?productId=${encodeURIComponent(p.productId)}&v=${p.imageVersion}`,
+    { headers: token ? { 'X-Firebase-AppCheck': token } : {} });
+  const body = await res.json();
+  if (!res.ok) throw new Error(body.error?.message ?? `HTTP ${res.status}`);
+  const img = await fetch(body.url, { referrerPolicy: 'no-referrer' });
+  if (!img.ok) throw new Error(`imagen HTTP ${img.status}`);
+  const blob = await img.blob();
+  await cache?.put(key, new Response(blob, { headers: { 'content-type': blob.type } }));
+  stats.downloads++;
+  $('s-downloads').textContent = stats.downloads;
+  return blob;
+}
+
+async function showImage(img, p) {
+  try {
+    const blob = await imageBlob(p);
+    if (shownVersion.get(p.productId) !== p.imageVersion) return; // llegó una versión más nueva
+    const previous = img.src;
+    img.src = URL.createObjectURL(blob);
+    if (previous.startsWith('blob:')) URL.revokeObjectURL(previous);
+  } catch (err) {
+    shownVersion.delete(p.productId); // se reintenta con el próximo cambio
+    log(`no se pudo cargar ${p.productId} v${p.imageVersion}: ${err.message}`);
+  }
 }
 
 // ---------- listener del catálogo (el "push") ----------

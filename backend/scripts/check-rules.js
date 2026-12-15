@@ -18,26 +18,28 @@ async function expect(label, fn, shouldSucceed) {
   }
 }
 
-await expect('leer el catálogo', () => getDocs(collection(db, 'cardProducts')), true);
+const CATALOG = `${process.env.CATALOG_PREFIX ?? ''}cardProducts`;
+await expect('leer el catálogo', () => getDocs(collection(db, CATALOG)), true);
 // La ruta de la imagen se toma del catálogo: los nombres no son adivinables
-const { imagePath } = (await getDoc(doc(db, 'cardProducts', 'tarjeta-oro'))).data();
-await expect('crear producto desde el cliente', () => setDoc(doc(db, 'cardProducts', 'hack'), { name: 'x' }), false);
-await expect('cambiar imageUrl desde el cliente', () => updateDoc(doc(db, 'cardProducts', 'tarjeta-oro'), { imageUrl: 'https://evil' }), false);
+const { imagePath } = (await getDoc(doc(db, CATALOG, 'tarjeta-oro'))).data();
+await expect('crear producto desde el cliente', () => setDoc(doc(db, CATALOG, 'hack'), { name: 'x' }), false);
+await expect('cambiar imageUrl desde el cliente', () => updateDoc(doc(db, CATALOG, 'tarjeta-oro'), { imageUrl: 'https://evil' }), false);
 await expect('leer auditLog desde el cliente', () => getDocs(collection(db, 'auditLog')), false);
 await expect('leer catalogMeta desde el cliente', () => getDoc(doc(db, 'catalogMeta', 'state')), false);
 
 if ((process.env.IMAGE_STORE ?? 'firebase') === 'firebase') {
-  await expect('leer una imagen', () => getBytes(ref(storage, imagePath)), true);
+  // Almacén privado: conocer la ruta no basta; la app usa URL firmadas del backend
+  await expect('leer una imagen sin URL firmada', () => getBytes(ref(storage, imagePath)), false);
   await expect('subir imagen desde el cliente', () => uploadBytes(ref(storage, 'cards/tarjeta-oro/v99.png'), new Uint8Array([1, 2, 3])), false);
   await expect('subir archivo fuera de cards/', () => uploadBytes(ref(storage, 'otro/x.txt'), new Uint8Array([1])), false);
 } else {
-  // Azure Blob: lectura anónima de una imagen sí; listar o escribir sin identidad, no
+  // Azure Blob privado: sin identidad ni SAS no se lee, lista ni escribe
   const base = `https://${process.env.AZURE_STORAGE_ACCOUNT}.blob.core.windows.net/${process.env.AZURE_STORAGE_CONTAINER ?? 'card-images'}`;
   const http = async (label, url, init, shouldSucceed) => expect(label, async () => {
     const r = await fetch(url, init);
     if (!r.ok) throw Object.assign(new Error(`HTTP ${r.status}`), { code: `http-${r.status} permission` });
   }, shouldSucceed);
-  await http('leer una imagen (Azure, anónimo)', `${base}/${imagePath}`, {}, true);
+  await http('leer una imagen sin SAS (Azure, anónimo)', `${base}/${imagePath}`, {}, false);
   await http('listar el contenedor (Azure, anónimo)', `${base}?restype=container&comp=list`, {}, false);
   await http('subir imagen (Azure, anónimo)', `${base}/cards/tarjeta-oro/v99.png`,
     { method: 'PUT', headers: { 'x-ms-blob-type': 'BlockBlob' }, body: 'x' }, false);

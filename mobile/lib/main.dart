@@ -1,18 +1,20 @@
 // App Flutter de la PoC (Canales Digitales): mismo catálogo y mismas URLs que la app web.
 // - Listener de Firestore: la imagen cambia en vivo, sin polling
-// - Caché de imágenes por URL versionada: cada versión se descarga una sola vez
+// - Imágenes en un almacén privado: el backend entrega una URL firmada que caduca (con App Check)
+// - Caché en memoria por ruta versionada: cada versión se descarga una sola vez por sesión
 // - App Check (reCAPTCHA Enterprise en web)
 //
-// Ejecutar:  flutter run -d chrome --dart-define-from-file=config.json
+// Ejecutar:  flutter run -d web-server --web-port 5050 --dart-define-from-file=config.json
 // (config.json se genera con `npm run mobile:config` desde la raíz del proyecto)
 import 'dart:async';
+import 'dart:convert';
 
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_app_check/firebase_app_check.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 
 const _cfg = (
   apiKey: String.fromEnvironment('FIREBASE_WEB_API_KEY'),
@@ -22,7 +24,31 @@ const _cfg = (
   authDomain: String.fromEnvironment('FIREBASE_AUTH_DOMAIN'),
   bucket: String.fromEnvironment('STORAGE_BUCKET'),
   appCheckKey: String.fromEnvironment('APP_CHECK_SITE_KEY'),
+  backendUrl: String.fromEnvironment('BACKEND_URL', defaultValue: 'http://localhost:3000'),
+  catalogCollection: String.fromEnvironment('CATALOG_COLLECTION', defaultValue: 'cardProducts'),
 );
+
+/// Bytes de cada versión de imagen (la ruta versionada es inmutable). Un Future por ruta:
+/// si dos widgets piden la misma imagen, se descarga una sola vez.
+final _images = <String, Future<Uint8List>>{};
+
+Future<Uint8List> _loadImage(CatalogCard card) => _images.putIfAbsent(card.imagePath, () async {
+      String? token;
+      if (kIsWeb && _cfg.appCheckKey.isNotEmpty) {
+        token = await FirebaseAppCheck.instance.getToken().catchError((Object _) => null);
+      }
+      final q = 'productId=${Uri.encodeQueryComponent(card.id)}&v=${card.imageVersion}';
+      final res = await http.get(Uri.parse('${_cfg.backendUrl}/images/url?$q'),
+          headers: {'X-Firebase-AppCheck': ?token});
+      if (res.statusCode != 200) throw Exception('URL firmada: HTTP ${res.statusCode}');
+      final url = (jsonDecode(res.body) as Map<String, dynamic>)['url'] as String;
+      final img = await http.get(Uri.parse(url));
+      if (img.statusCode != 200) throw Exception('imagen: HTTP ${img.statusCode}');
+      return img.bodyBytes;
+    }).catchError((Object e) {
+      _images.remove(card.imagePath); // permite reintentar
+      throw e;
+    });
 
 /// Estado de App Check que muestra la pantalla.
 final appCheckStatus = ValueNotifier<String>('—');
@@ -90,10 +116,10 @@ class CatalogCard {
         status = d.data()?['status'] as String? ?? 'active',
         channels = List<String>.from(d.data()?['channels'] as List? ?? const []),
         imageVersion = (d.data()?['imageVersion'] as num?)?.toInt() ?? 0,
-        imageUrl = d.data()?['imageUrl'] as String? ?? '',
+        imagePath = d.data()?['imagePath'] as String? ?? '',
         updatedAt = (d.data()?['updatedAt'] as Timestamp?)?.toDate();
 
-  final String id, name, status, imageUrl;
+  final String id, name, status, imagePath;
   final List<String> channels;
   final int imageVersion;
   final DateTime? updatedAt;
@@ -122,7 +148,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
     super.initState();
     // El "push": una conexión abierta; Firestore envía cada cambio del catálogo.
     _sub = FirebaseFirestore.instance
-        .collection('cardProducts')
+        .collection(_cfg.catalogCollection)
         .snapshots(includeMetadataChanges: true)
         .listen(_onSnapshot, onError: (Object e) => _addLog('error del listener: $e'));
   }
@@ -254,16 +280,18 @@ class _CardTile extends StatelessWidget {
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         AspectRatio(
           aspectRatio: 1.586, // tarjeta ID-1
-          // La URL cambia con cada versión: la caché nunca sirve una imagen vieja
+          // La ruta cambia con cada versión: nunca se muestra una imagen vieja
           // y una versión ya vista no se vuelve a descargar.
           child: AnimatedSwitcher(
             duration: const Duration(milliseconds: 400),
-            child: CachedNetworkImage(
-              key: ValueKey(card.imageUrl),
-              imageUrl: card.imageUrl,
-              fit: BoxFit.cover,
-              placeholder: (_, _) => const ColoredBox(color: Color(0xFFE9ECEF)),
-              errorWidget: (_, _, _) => const Center(child: Icon(Icons.broken_image_outlined)),
+            child: FutureBuilder<Uint8List>(
+              key: ValueKey(card.imagePath),
+              future: _loadImage(card),
+              builder: (_, snap) => snap.hasData
+                  ? Image.memory(snap.data!, fit: BoxFit.cover, gaplessPlayback: true)
+                  : snap.hasError
+                      ? const Center(child: Icon(Icons.broken_image_outlined))
+                      : const ColoredBox(color: Color(0xFFE9ECEF)),
             ),
           ),
         ),

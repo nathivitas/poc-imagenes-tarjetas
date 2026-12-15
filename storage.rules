@@ -1,11 +1,10 @@
 rules_version = '2';
-// Imágenes versionadas e inmutables: lectura pública por ruta, escritura solo desde el backend.
+// Almacén privado: nadie lee ni escribe con el SDK de cliente ni con URL de descarga.
+// - El backend escribe con el Admin SDK (no pasa por reglas).
+// - Las apps leen con URL firmadas V4 que entrega el backend (GET /images/url, con App Check);
+//   esas URL tampoco pasan por estas reglas y caducan a los SIGNED_URL_TTL_SECONDS.
 service firebase.storage {
   match /b/{bucket}/o {
-    match /cards/{productId}/{fileName} {
-      allow read: if true;
-      allow write: if false;
-    }
     match /{allPaths=**} {
       allow read, write: if false;
     }

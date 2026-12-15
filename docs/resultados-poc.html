@@ -2,7 +2,8 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<title>Imágenes centralizadas de tarjetas: resultados de la PoC y comparativa</title>
+<title>Imágenes centralizadas de tarjetas: arquitectura, escenarios y costos</title>
+<meta name="author" content="nathivitas">
 <style>
   @page { size: A4; margin: 18mm 16mm 18mm 16mm; }
   :root {
@@ -52,681 +53,346 @@
   .sc { font-size: 8.8pt; page-break-inside: avoid; } .sc ul { margin-bottom: 4pt; } .sc p { margin-bottom: 4pt; }
   .sc h3 .tag { font-weight: 400; margin-left: 4pt; }
   .two + .two { margin-top: 8pt; }
+
+  .sc svg { margin: 2pt 0 4pt; }
+  .meta .tag b { color: var(--ink); }
+  .stack td:first-child { font-weight: 600; white-space: nowrap; }
+  .cost-tag { float: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .callout.az { border-color: #0078d4; background: #e8f1fc; }
+  .callout.goog { border-color: #e8710a; background: #fdeee6; }
+
+  .sc svg { margin: 2pt 0 4pt; }
+  .meta .tag b { color: var(--ink); }
+  .stack td:first-child { font-weight: 600; white-space: nowrap; }
+  .cost-tag { float: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .callout.az { border-color: #0078d4; background: #e8f1fc; }
+  .callout.goog { border-color: #e8710a; background: #fdeee6; }
+  .kpi .v { font-weight: 600; font-size: 16pt; line-height: 1.1; }
+  h3 { font-weight: 600; font-size: 11pt; line-height: 1.3; }
 </style>
 </head>
 <body>
 
-<h1>Imágenes centralizadas de tarjetas: resultados de la PoC y comparativa Firebase vs Azure</h1>
-<div class="meta"><span class="tag">15 dic 2026</span><span class="tag">naty</span><span class="tag">Versión 3 · amplía el documento de comparativa con la PoC ejecutada y todos los escenarios</span></div>
+<h1>Imágenes centralizadas de tarjetas: arquitectura, escenarios y costos</h1>
+<div class="meta"><span class="tag">15 dic 2026</span><span class="tag">Autor: <b>nathivitas</b></span><span class="tag">Versión 5 · resultados de la PoC, análisis arquitectónico y hoja de ruta</span></div>
 
 <h2>Resumen ejecutivo</h2>
-<p class="lead">La prueba de concepto funciona de punta a punta con servicios reales. Un usuario del área funcional publica la foto desde un portal con Entra ID, y la app web y la app Flutter la cambian en pantalla en menos de dos segundos, sin polling.</p>
+<p class="lead">La prueba de concepto funciona de punta a punta con servicios reales. Un usuario del área funcional publica la foto de una tarjeta desde un portal con Entra ID y las apps la cambian en pantalla en menos de dos segundos, <b>sin polling</b> y <b>sin publicar una versión nueva de la app</b>.</p>
 
 <div class="kpis">
-  <div class="kpi"><div class="v">~100 ms</div><div class="l">del cambio guardado en Firestore al aviso en la app</div></div>
+  <div class="kpi"><div class="v">~100 ms</div><div class="l">del cambio guardado al aviso en la app</div></div>
   <div class="kpi"><div class="v">1,5–2,9 s</div><div class="l">publicación completa: validar, subir, guardar y avisar</div></div>
-  <div class="kpi"><div class="v">17 / 17</div><div class="l">verificaciones E2E aprobadas, con Firebase y con Azure</div></div>
-  <div class="kpi"><div class="v">US$ 0</div><div class="l">costo de la PoC hasta hoy (cuotas sin costo)</div></div>
+  <div class="kpi"><div class="v">29 / 29</div><div class="l">verificaciones automáticas (reglas y E2E)</div></div>
+  <div class="kpi"><div class="v">2</div><div class="l">despliegues en Azure Container Apps: imágenes en Firebase y en Azure</div></div>
 </div>
 
 <ul>
-  <li><b>Se probaron las dos ubicaciones de las imágenes con el mismo código.</b> Una variable de configuración cambia entre <b>Cloud Storage de Firebase</b> (Opción A) y <b>Azure Blob Storage</b> (base de la Opción B). El catálogo y el aviso en vivo quedan siempre en Firestore.</li>
-  <li><b>El aviso en vivo es casi gratuito y escala sin tocar el backend.</b> Lo que cuesta es abrir la app (leer el catálogo) y la primera descarga de cada imagen en cada dispositivo.</li>
-  <li><b>Costo estimado con 1.000 usuarios concurrentes:</b> unos <b>US$ 100–160 al mes</b> con la configuración actual y app móvil. Con dos optimizaciones simples (catálogo en un documento y App Check nativo) baja a unos <b>US$ 60–110</b>. Con polling cada 60 s, solo las lecturas costarían unos US$ 310 al mes.</li>
-  <li><b>Riesgo de costo detectado:</b> App Check en <b>web</b> con reCAPTCHA cobra cada verificación. Con la configuración por defecto serían unos <b>US$ 4.200 al mes</b> a 1.000 concurrentes. En móvil (App Attest y Play Integrity) no tiene costo.</li>
-  <li><b>Se analizaron siete escenarios</b>, desde todo en Firebase hasta todo en Azure, más uno sin aviso en vivo. Dos están probados de punta a punta: <b>A1</b> (todo Firebase, con Cloud Storage para Firebase) y <b>H1</b> (Firestore con imágenes en Azure Blob). Un árbol de decisión de cuatro preguntas lleva a cada uno.</li>
-  <li><b>La decisión entre A y B sigue dependiendo de Seguridad y Cumplimiento:</b> si las imágenes de marketing pueden vivir en Google Cloud y ser legibles por URL. La PoC muestra que técnicamente ambas funcionan y que cambiar de una a otra no requiere tocar las apps.</li>
+  <li><b>App e imágenes son independientes.</b> Las fotos no viajan dentro de la app: se publican aparte y la app las recibe en vivo. Cambiar una tarjeta no requiere publicar la app en las tiendas.</li>
+  <li><b>Sin polling.</b> La app abre una conexión con Firestore y espera; solo recibe datos cuando algo cambia. Con polling cada 60 s, las lecturas costarían ~US$ 310 al mes frente a ~US$ 3–51 con aviso en vivo.</li>
+  <li><b>Imágenes privadas.</b> Los dos almacenes rechazan el enlace directo. La app pide al backend una URL firmada que caduca en 10 minutos, y el backend solo la entrega con un token de App Check. «Copiar dirección de imagen» no revela ninguna URL útil.</li>
+  <li><b>Se analizaron ocho escenarios</b>, desde todo Firebase hasta todo Azure. Dos están probados de punta a punta y desplegados: <b>A1</b> (todo Firebase) y <b>H1</b> (Azure Blob + Firestore).</li>
+  <li><b>El escenario ideal es Front Door Premium (H3)</b>, pero se descarta por ahora: la PoC parte de unas cuantas imágenes aisladas y su costo base (~US$ 330 al mes) supera al resto de la solución. Es el destino corporativo cuando haya escala o una plataforma de assets.</li>
 </ul>
 
-<div class="callout"><b>Recomendación.</b> Si Seguridad lo permite, conviene la <b>Opción A</b> (A1, todo en Firebase): es la más simple de operar y la más barata a la escala esperada. Si exige Azure para el contenido, conviene el <b>híbrido probado</b> (H1: Firestore para el aviso y Azure Blob para las imágenes). Front Door Premium (B) se agrega solo si Seguridad exige un almacenamiento privado, porque su costo base (~US$ 330 al mes) supera al resto de la solución. Todo Azure (C) es posible, pero obliga a construir el aviso en vivo y una PoC nueva.</div>
+<div class="callout"><b>Recomendación.</b> Producción inicial con <b>H1</b>: imágenes en <b>Azure Blob Storage</b> (la nube principal de la institución) y <b>Firebase</b> solo para el catálogo y el aviso en vivo, con las URL firmadas y App Check de la PoC. Evolucionar a <b>H3</b> (Front Door Premium con WAF y Private Link) cuando el volumen o Seguridad lo pidan. Las apps no cambian entre un paso y otro.</div>
 
-<h2>Qué se construyó</h2>
-<p>La PoC implementa las piezas del documento original con servicios reales: proyecto Firebase <code>poc-tarjetas-naty</code>, suscripción de Azure e inquilino de Entra ID. El código está en un repositorio privado de GitHub, con una guía de ejecución para Windows.</p>
+<div class="callout warn"><b>Si se necesitan más de 5 GB de espacio, mover a Azure Storage + Firebase.</b> Cloud Storage para Firebase incluye 5 GB sin costo; la PoC usa menos de 1 MB. Al superar ese volumen (más productos, versiones o assets de campaña), las imágenes pasan a Azure Blob Storage y Firebase queda solo para el catálogo y el aviso (escenario H1). El cambio es una variable (<code>IMAGE_STORE=azure</code>) y un comando (<code>npm run migrate:images</code>); las apps reciben las URL nuevas en vivo.</div>
 
-<div class="figure">
-  <div class="ttl">Arquitectura implementada: un solo escritor (el backend), muchos lectores (las apps)</div>
-  <svg viewBox="0 0 720 330" width="100%" role="img" aria-label="Arquitectura de la PoC">
-    <defs>
-      <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#9a9a9a"/></marker>
-      <marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#257de0"/></marker>
-    </defs>
-    <!-- fila superior -->
-    <g font-size="11">
-      <rect x="10" y="10" width="150" height="54" rx="8" fill="#fff" stroke="#cfcfcf"/>
-      <text x="85" y="32" text-anchor="middle" font-weight="600">Área funcional</text>
-      <text x="85" y="49" text-anchor="middle" fill="#666" font-size="9.5">publica la foto</text>
-
-      <rect x="200" y="10" width="170" height="54" rx="8" fill="#fff" stroke="#cfcfcf"/>
-      <text x="285" y="32" text-anchor="middle" font-weight="600">Portal (simula PowerApps)</text>
-      <text x="285" y="49" text-anchor="middle" fill="#666" font-size="9.5">inicio de sesión Entra ID (MSAL)</text>
-
-      <rect x="410" y="10" width="300" height="54" rx="8" fill="#fff" stroke="#cfcfcf"/>
-      <text x="560" y="30" text-anchor="middle" font-weight="600">Backend Canales (Node.js)</text>
-      <text x="560" y="45" text-anchor="middle" fill="#666" font-size="9.5">valida token y rol CardImages.Publish, formato, peso</text>
-      <text x="560" y="57" text-anchor="middle" fill="#666" font-size="9.5">y proporción; nombre versionado; auditoría</text>
-    </g>
-    <line x1="160" y1="37" x2="196" y2="37" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#a)"/>
-    <line x1="370" y1="37" x2="406" y2="37" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#a)"/>
-    <text x="388" y="30" text-anchor="middle" font-size="8.5" fill="#666">token</text>
-
-    <!-- nube -->
-    <rect x="10" y="100" width="700" height="120" rx="10" fill="none" stroke="#cfcfcf" stroke-dasharray="5 4"/>
-    <text x="22" y="117" font-size="9.5" fill="#666">Servicios en la nube</text>
-    <g font-size="11">
-      <rect x="25" y="128" width="215" height="78" rx="8" fill="#fff" stroke="#cfcfcf"/>
-      <text x="132" y="150" text-anchor="middle" font-weight="600">Imágenes versionadas</text>
-      <text x="132" y="167" text-anchor="middle" fill="#666" font-size="9.5">Cloud Storage de Firebase</text>
-      <text x="132" y="180" text-anchor="middle" fill="#666" font-size="9.5">o Azure Blob Storage</text>
-      <text x="132" y="196" text-anchor="middle" fill="#257de0" font-size="9" font-weight="600">IMAGE_STORE = firebase | azure</text>
-
-      <rect x="255" y="128" width="215" height="78" rx="8" fill="#e8f1fc" stroke="#257de0" stroke-width="1.5"/>
-      <text x="362" y="150" text-anchor="middle" font-weight="600">Firestore</text>
-      <text x="362" y="167" text-anchor="middle" fill="#444" font-size="9.5">catálogo cardProducts + auditoría</text>
-      <text x="362" y="180" text-anchor="middle" fill="#444" font-size="9.5">avisa en vivo a los listeners</text>
-      <text x="362" y="196" text-anchor="middle" fill="#444" font-size="9">reglas: las apps solo leen</text>
-
-      <rect x="485" y="128" width="210" height="78" rx="8" fill="#fff" stroke="#cfcfcf"/>
-      <text x="590" y="150" text-anchor="middle" font-weight="600">Remote Config + App Check</text>
-      <text x="590" y="167" text-anchor="middle" fill="#666" font-size="9.5">señal catalog_version</text>
-      <text x="590" y="180" text-anchor="middle" fill="#666" font-size="9.5">App Check (reCAPTCHA Ent.)</text>
-      <text x="590" y="196" text-anchor="middle" fill="#666" font-size="9">en modo monitoreo</text>
-    </g>
-    <!-- backend a la nube -->
-    <path d="M470,64 L470,84 L132,84 L132,124" fill="none" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#a)"/>
-    <text x="300" y="79" text-anchor="middle" font-size="8.5" fill="#666">1 · sube la imagen (nunca sobrescribe)</text>
-    <line x1="540" y1="64" x2="380" y2="124" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#a)"/>
-    <text x="510" y="98" text-anchor="middle" font-size="8.5" fill="#666">2 · guarda el catálogo</text>
-    <line x1="640" y1="64" x2="640" y2="124" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#a)" stroke-dasharray="4 3"/>
-    <text x="680" y="98" text-anchor="middle" font-size="8.5" fill="#666">3 · versión</text>
-
-    <!-- apps -->
-    <g font-size="11">
-      <rect x="10" y="262" width="700" height="58" rx="8" fill="#fff" stroke="#cfcfcf"/>
-      <text x="360" y="284" text-anchor="middle" font-weight="600">Canales Digitales: app web (JavaScript) y app Flutter (web hoy; iOS y Android con el mismo código)</text>
-      <text x="360" y="301" text-anchor="middle" fill="#666" font-size="9.5">mismo catálogo y mismas URLs · caché del catálogo sin conexión · cada versión de imagen se descarga una sola vez</text>
-    </g>
-    <line x1="362" y1="206" x2="362" y2="258" stroke="#257de0" stroke-width="2.5" marker-end="url(#ab)"/>
-    <text x="370" y="238" font-size="9" fill="#257de0" font-weight="600">4 · aviso en vivo (~100 ms)</text>
-    <line x1="132" y1="258" x2="132" y2="210" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#a)"/>
-    <text x="140" y="238" font-size="8.5" fill="#666">5 · descarga solo lo nuevo</text>
-    <line x1="590" y1="206" x2="590" y2="258" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#a)" stroke-dasharray="4 3"/>
-    <text x="598" y="238" font-size="8.5" fill="#666">señal opcional</text>
-  </svg>
-</div>
-<p class="caption">Resaltado en azul: la pieza que avisa a las apps en tiempo real. Las apps nunca pasan por el backend para leer; el backend solo recibe las publicaciones.</p>
-
+<h2 class="pb">Contexto, alcance y requisitos</h2>
+<p>Las apps de Canales Digitales muestran la imagen de cada tarjeta. Hoy esas imágenes viajan dentro de la app: cambiarlas exige publicar una versión nueva en las tiendas. El objetivo es centralizarlas para que el área funcional las publique y las apps las muestren al instante.</p>
+<h3>Alcance de la PoC</h3>
+<p>La prueba de imágenes y assets <b>parte de unas cuantas imágenes aisladas</b>: tres tarjetas de prueba (Oro, Platinum y Empresarial), cada una de ~20–40 KB, con sus versiones. No es todavía una plataforma corporativa de imágenes y assets; por eso se priorizó probar el flujo completo (publicar, avisar, mostrar, proteger) con el menor costo fijo, y se dejó diseñado el escenario ideal para cuando el alcance crezca.</p>
+<h3>Requisitos</h3>
 <table>
-  <tr><th style="width:24%">Pieza</th><th>Qué hace en la PoC</th></tr>
-  <tr><td>Portal de publicación</td><td>Página web que simula PowerApps. Inicio de sesión con Microsoft (Entra ID, MSAL), carga o generación de una imagen de prueba, publicar, retirar y reactivar productos, y ver la auditoría.</td></tr>
-  <tr><td>Backend Canales</td><td>API en Node.js. Valida el token de Entra ID (firma, emisor, audiencia, rol), el formato real de la imagen (PNG, JPEG o WebP), el peso (≤ 500 KB) y la proporción de tarjeta. Guarda la imagen con nombre inmutable y no adivinable, actualiza el catálogo y la auditoría en una transacción y publica la versión en Remote Config.</td></tr>
-  <tr><td>Firestore</td><td>Catálogo <code>cardProducts</code> con el contrato común del documento original, más auditoría. Las reglas permiten leer solo el catálogo; nadie escribe desde las apps.</td></tr>
-  <tr><td>Almacenamiento de imágenes</td><td>Intercambiable: Cloud Storage de Firebase (plan Blaze) o Azure Blob Storage (sin claves compartidas, solo identidad de Entra ID). Caché de un año en el dispositivo.</td></tr>
-  <tr><td>App web y app Flutter</td><td>Listener de Firestore sobre el catálogo, caché local, filtro por canal (Persona o Empresas), registro de eventos con la latencia de cada aviso y estado de App Check.</td></tr>
+  <tr><th style="width:30%">Requisito</th><th>Cómo lo cumple la solución</th></tr>
+  <tr><td>App independiente de las imágenes</td><td>La app solo conoce el catálogo; las imágenes se publican y versionan aparte. Ninguna foto se empaqueta dentro de la app.</td></tr>
+  <tr><td>Cambios en vivo, sin polling</td><td>Listener de Firestore: una conexión abierta que entrega cada cambio en ~100 ms. La app nunca pregunta periódicamente.</td></tr>
+  <tr><td>Publicación controlada</td><td>Solo usuarios con el rol <code>CardImages.Publish</code> de Entra ID. El backend valida formato real, peso, ancho y proporción de tarjeta.</td></tr>
+  <tr><td>Trazabilidad</td><td>Auditoría de quién publicó qué y cuándo, con huella SHA-256 de cada imagen.</td></tr>
+  <tr><td>Imágenes protegidas</td><td>Almacén privado; URL firmadas de 10 minutos entregadas solo con App Check; nombres no adivinables; la URL no aparece en la página.</td></tr>
+  <tr><td>Eficiencia</td><td>Cada versión se descarga una vez por dispositivo; retirar un producto no borra archivos.</td></tr>
+  <tr><td>Multiplataforma</td><td>App web y app Flutter (web hoy; iOS y Android con el mismo código). Herramientas compatibles con Windows y macOS.</td></tr>
 </table>
 
-<h2 class="pb">Cómo funciona la demo</h2>
-<p>La app no pregunta si hay algo nuevo. Al abrirse, crea una conexión con Firestore y espera; cuando el backend confirma un cambio, Firestore lo envía por esa conexión y la app reemplaza la imagen.</p>
-
-<div class="figure">
-  <div class="ttl">Secuencia de una publicación, con los tiempos medidos en la PoC</div>
-  <svg viewBox="0 0 720 300" width="100%" role="img" aria-label="Secuencia de publicación">
-    <defs>
-      <marker id="s" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#9a9a9a"/></marker>
-      <marker id="sb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#257de0"/></marker>
-    </defs>
-    <g font-size="10.5" font-weight="600" text-anchor="middle">
-      <rect x="20" y="8" width="120" height="30" rx="6" fill="#fff" stroke="#cfcfcf"/><text x="80" y="27">Portal</text>
-      <rect x="170" y="8" width="120" height="30" rx="6" fill="#fff" stroke="#cfcfcf"/><text x="230" y="27">Backend</text>
-      <rect x="320" y="8" width="120" height="30" rx="6" fill="#fff" stroke="#cfcfcf"/><text x="380" y="27">Almacenamiento</text>
-      <rect x="470" y="8" width="100" height="30" rx="6" fill="#fff" stroke="#cfcfcf"/><text x="520" y="27">Firestore</text>
-      <rect x="600" y="8" width="110" height="30" rx="6" fill="#fff" stroke="#cfcfcf"/><text x="655" y="27">Apps</text>
-    </g>
-    <g stroke="#dcdcdc" stroke-dasharray="3 3">
-      <line x1="80" y1="38" x2="80" y2="290"/><line x1="230" y1="38" x2="230" y2="290"/><line x1="380" y1="38" x2="380" y2="290"/><line x1="520" y1="38" x2="520" y2="290"/><line x1="655" y1="38" x2="655" y2="290"/>
-    </g>
-    <g font-size="9.5" fill="#333">
-      <line x1="80" y1="62" x2="226" y2="62" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#s)"/><text x="153" y="56" text-anchor="middle">1 · foto + token Entra ID</text>
-      <rect x="160" y="74" width="140" height="22" rx="5" fill="#fff" stroke="#cfcfcf"/><text x="230" y="89" text-anchor="middle">2 · valida rol e imagen</text>
-      <line x1="230" y1="116" x2="376" y2="116" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#s)"/><text x="303" y="110" text-anchor="middle">3 · sube vN-huella.webp</text>
-      <line x1="230" y1="146" x2="516" y2="146" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#s)"/><text x="373" y="140" text-anchor="middle">4 · transacción: catálogo + auditoría</text>
-      <line x1="520" y1="178" x2="651" y2="178" stroke="#257de0" stroke-width="2.5" marker-end="url(#sb)"/><text x="587" y="171" text-anchor="middle" fill="#257de0" font-weight="600">5 · aviso en vivo</text>
-      <text x="587" y="192" text-anchor="middle" fill="#257de0" font-size="9">~100 ms</text>
-      <line x1="655" y1="214" x2="384" y2="214" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#s)"/><text x="520" y="208" text-anchor="middle">6 · descarga solo la versión nueva (una vez)</text>
-      <rect x="585" y="232" width="125" height="22" rx="5" fill="#fff" stroke="#cfcfcf"/><text x="647" y="247" text-anchor="middle">7 · reemplaza la imagen</text>
-      <text x="20" y="282" font-size="9" fill="#666">Pasos 1 a 5: 1,5 s con Cloud Storage de Firebase y 2,5–2,9 s con Azure Blob, incluida la validación y la subida.</text>
-    </g>
-  </svg>
-</div>
-<p class="caption">Con la app cerrada no hay aviso. Al abrirla, el listener entrega primero lo que hay en caché y luego se pone al día con el servidor.</p>
-
-<h3>Guion de la demo (5 minutos)</h3>
-<ol>
-  <li>Abrir lado a lado el <b>portal</b> (<code>localhost:3000/admin.html</code>), la <b>app web</b> (<code>localhost:3000</code>) y la <b>app Flutter</b> (<code>localhost:5050</code>).</li>
-  <li>En el portal, <b>Iniciar sesión con Microsoft</b>. Se muestra el usuario y su rol <code>CardImages.Publish</code>.</li>
-  <li>Escribir <code>tarjeta-oro</code>, <b>Generar diseño de prueba</b> y <b>Publicar</b>. En las dos apps la tarjeta parpadea y cambia; el registro de eventos muestra la latencia.</li>
-  <li><b>Retirar</b> una tarjeta: desaparece en vivo de las apps y el archivo sigue en el almacenamiento. <b>Reactivar</b> la devuelve.</li>
-  <li>Mostrar la <b>auditoría</b> en el portal: quién publicó qué y cuándo, con el usuario real de Entra ID.</li>
-  <li>Mostrar en la app el estado <b>App Check · verificado ✓</b> y, en la consola de Firebase, las solicitudes verificadas y no verificadas.</li>
-</ol>
-
-<h2>Resultados de los escenarios de la PoC</h2>
+<h3>Principios de arquitectura</h3>
 <table>
-  <tr><th style="width:4%">#</th><th style="width:26%">Escenario</th><th style="width:14%">Estado</th><th>Resultado</th></tr>
-  <tr><td>1</td><td>Publicar con la app abierta</td><td class="ok">Cumplido</td><td>La imagen cambia sin recargar. ~100 ms del commit al aviso; 1,5–2,9 s de punta a punta.</td></tr>
-  <tr><td>2</td><td>Pasar de v1 a v2</td><td class="ok">Cumplido</td><td>Cada versión tiene su propia URL inmutable; la app descarga solo la nueva. La misma foto publicada dos veces no crea una versión.</td></tr>
-  <tr><td>3</td><td>Retirar un producto</td><td class="ok">Cumplido</td><td>Desaparece en vivo; el archivo sigue en el almacenamiento.</td></tr>
-  <tr><td>4</td><td>Publicar con la app cerrada</td><td class="pend">Listo para prueba manual</td><td>Diseñado: al abrir, el listener se pone al día. Falta registrar la prueba manual.</td></tr>
-  <tr><td>5</td><td>Usar la app sin conexión</td><td class="pend">Listo para prueba manual</td><td>Persistencia del catálogo activada en web y Flutter. Falta registrar la prueba manual.</td></tr>
-  <tr><td>6</td><td>Escribir desde un cliente</td><td class="ok">Cumplido</td><td>Reglas de Firestore y Storage y Azure sin acceso anónimo de escritura ni listado: 8 de 8 verificaciones.</td></tr>
-  <tr><td>7</td><td>Solicitud sin App Check</td><td class="ok">Cumplido</td><td>App web verificada con reCAPTCHA Enterprise; los scripts sin App Check aparecen como no verificados. Modo monitoreo.</td></tr>
-  <tr><td>8</td><td>La web refleja el cambio</td><td class="ok">Cumplido</td><td>App web y app Flutter (web) con el mismo catálogo y las mismas URLs.</td></tr>
-  <tr><td>9</td><td>Rama B (Azure)</td><td class="pend">Parcial</td><td>Azure Blob probado con acceso directo. Front Door Premium con Private Link no se desplegó por su costo.</td></tr>
+  <tr><th style="width:30%">Principio</th><th>Decisión</th></tr>
+  <tr><td>Un solo escritor, muchos lectores</td><td>Solo el backend escribe. Las apps leen el catálogo directamente de Firestore; el backend no se carga con las aperturas.</td></tr>
+  <tr><td>Contenido inmutable y versionado</td><td>Cada imagen se guarda como <code>cards/&lt;producto&gt;/vN-&lt;huella&gt;</code> y nunca se sobrescribe: caché de un año sin riesgo de mostrar algo viejo.</td></tr>
+  <tr><td>Almacenamiento intercambiable</td><td>Firebase o Azure con la misma interfaz (<code>IMAGE_STORE</code>). Migrar no toca las apps.</td></tr>
+  <tr><td>Configuración fuera del código</td><td>Todo se configura con variables de entorno; en Azure se cambian en caliente.</td></tr>
+  <tr><td>Sin secretos en las apps ni claves de almacenamiento</td><td>Azure con identidad administrada y Entra ID; Firebase con cuenta de servicio guardada como secreto.</td></tr>
 </table>
 
-<h3>Aprendizajes de la ejecución</h3>
-<ul>
-  <li><b>Flutter en web necesita CORS</b> en el almacenamiento de imágenes; la página web con <code>&lt;img&gt;</code> no. Se configuró en ambos proveedores (solo GET). Las apps nativas de iOS y Android no lo requieren. Conviene configurarlo <b>antes</b> de publicar: con caché de un año, un navegador que guardó la imagen sin cabeceras CORS no la vuelve a pedir. Las páginas web ahora piden las imágenes en modo CORS para compartir la copia en caché.</li>
-  <li><b>Azure Blob solo acepta metadatos ASCII</b>: un nombre con tildes hacía fallar la subida. Corregido en el backend.</li>
-  <li><b>Cloud Storage de Firebase exige el plan Blaze</b> para proyectos nuevos. La PoC empezó con Azure Blob en el plan gratuito y pasó a Firebase al activar Blaze, sin cambiar las apps.</li>
-  <li><b>App Check en web cobra por verificación</b>; en móvil no. Ver la sección de costos.</li>
-  <li><b>Nombres adivinables</b> (<code>v1.png</code>) permitían ver arte no lanzado; se cambiaron a <code>vN-&lt;huella&gt;</code> con 128 bits del hash de la imagen.</li>
-</ul>
+<h2 class="pb">Stack tecnológico</h2>
+<table class="stack">
+  <tr><th style="width:20%">Capa</th><th style="width:36%">Tecnología</th><th>Para qué</th></tr>
+  <tr><td>App de usuario (web)</td><td>JavaScript (módulos ES), Firebase JS SDK 13 (Firestore, App Check, Remote Config), Cache Storage</td><td>Listener del catálogo, caché sin conexión, imágenes como <code>blob:</code></td></tr>
+  <tr><td>App de usuario (móvil)</td><td>Flutter 3.50 · Dart; <code>cloud_firestore</code>, <code>firebase_app_check</code>, <code>http</code></td><td>Mismo comportamiento en web, iOS y Android</td></tr>
+  <tr><td>Portal de publicación</td><td>HTML/JS + MSAL Browser 5 (Entra ID)</td><td>Simula PowerApps: publicar, retirar, auditar</td></tr>
+  <tr><td>Backend Canales</td><td>Node.js 22, Express 5, multer, sharp, jose, firebase-admin 14, @azure/storage-blob 12, @azure/identity 4</td><td>Validación, versionado, auditoría, firma de URL</td></tr>
+  <tr><td>Catálogo y aviso</td><td>Cloud Firestore, Firebase Remote Config</td><td>Catálogo, auditoría, aviso en vivo, señal de versión</td></tr>
+  <tr><td>Almacenamiento</td><td>Cloud Storage para Firebase · Azure Blob Storage (StorageV2, sin claves compartidas)</td><td>Imágenes versionadas, privadas</td></tr>
+  <tr><td>Identidad y protección</td><td>Microsoft Entra ID (app role), identidad administrada de Azure, Firebase App Check (reCAPTCHA Enterprise, App Attest, Play Integrity)</td><td>Quién publica; qué app puede leer</td></tr>
+  <tr><td>Hosting</td><td>Azure Container Apps (consumo, escala a cero), Azure Container Registry (Basic), Log Analytics</td><td>Dos despliegues con HTTPS administrado</td></tr>
+  <tr><td>Herramientas</td><td>npm scripts multiplataforma (Windows y macOS), Azure CLI, Firebase CLI, emuladores de Firebase (Java 21), Docker solo en Azure (<code>az acr build</code>)</td><td>Configuración idempotente, pruebas sin nube</td></tr>
+</table>
 
-<h2 class="pb">Todos los escenarios posibles</h2>
-<p>El documento original comparaba dos opciones. Con lo aprendido en la PoC, la decisión se separa en tres preguntas independientes, y cada combinación razonable es un escenario:</p>
+<h2 class="pb">Arquitectura implementada</h2>
+<div class="figure"><div class="ttl">Vista lógica: Azure como nube principal, Firebase para el catálogo y el aviso en vivo</div><svg viewBox="0 0 720 470" width="100%" role="img" aria-label="Arquitectura implementada"><defs><marker id="arg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#9a9a9a"/></marker><marker id="arp" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1a7f37"/></marker><marker id="ara" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0078d4"/></marker><marker id="aro" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#e8710a"/></marker></defs><rect x="10" y="10" width="140" height="46" rx="8" fill="#fff" stroke="#cfcfcf" stroke-width="1"/><text x="80.0" y="31.0" text-anchor="middle" font-weight="600" font-size="11">Área funcional</text><text x="80.0" y="44.0" text-anchor="middle" font-size="9" fill="#666">publica la foto</text><rect x="190" y="10" width="200" height="46" rx="8" fill="#fff" stroke="#cfcfcf" stroke-width="1"/><text x="290.0" y="31.0" text-anchor="middle" font-weight="600" font-size="11">Portal de publicación</text><text x="290.0" y="44.0" text-anchor="middle" font-size="9" fill="#666">PowerApps en producción · MSAL</text><path d="M150,33 L186,33" fill="none" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#arg)"/><rect x="10" y="78" width="345" height="290" rx="10" fill="none" stroke="#0078d4" stroke-dasharray="6 4" stroke-width="1.2"/><text x="22" y="94" font-size="9.5" font-weight="600" fill="#0078d4">Microsoft Azure · nube principal</text><rect x="25" y="102" width="150" height="50" rx="8" fill="#fff" stroke="#cfcfcf" stroke-width="1"/><text x="100.0" y="125.0" text-anchor="middle" font-weight="600" font-size="11">Entra ID</text><text x="100.0" y="138.0" text-anchor="middle" font-size="9" fill="#666">rol CardImages.Publish</text><rect x="25" y="178" width="315" height="74" rx="8" fill="#e8f1fc" stroke="#0078d4" stroke-width="1.4"/><text x="182.5" y="201.0" text-anchor="middle" font-weight="600" font-size="11">Backend Canales</text><text x="182.5" y="214.0" text-anchor="middle" font-size="9" fill="#666">Node.js 22 en Azure Container Apps</text><text x="182.5" y="226.0" text-anchor="middle" font-size="9" fill="#666">valida · versiona · audita · firma URL</text><text x="182.5" y="238.0" text-anchor="middle" font-size="9" fill="#666">identidad administrada, sin claves</text><rect x="25" y="288" width="140" height="62" rx="8" fill="#fff" stroke="#cfcfcf" stroke-width="1"/><text x="95.0" y="311.0" text-anchor="middle" font-weight="600" font-size="11">Azure Blob Storage</text><text x="95.0" y="324.0" text-anchor="middle" font-size="9" fill="#666">privado</text><text x="95.0" y="336.0" text-anchor="middle" font-size="9" fill="#666">lectura con SAS (10 min)</text><rect x="215" y="288" width="125" height="62" rx="8" fill="#fff" stroke="#cfcfcf" stroke-width="1"/><text x="277.5" y="311.0" text-anchor="middle" font-weight="600" font-size="11">Container Registry</text><text x="277.5" y="324.0" text-anchor="middle" font-size="9" fill="#666">Log Analytics</text><text x="277.5" y="336.0" text-anchor="middle" font-size="9" fill="#666">imagen del backend</text><rect x="370" y="78" width="340" height="290" rx="10" fill="none" stroke="#e8710a" stroke-dasharray="6 4" stroke-width="1.2"/><text x="382" y="94" font-size="9.5" font-weight="600" fill="#e8710a">Google Cloud · Firebase</text><rect x="385" y="102" width="150" height="62" rx="8" fill="#fdeee6" stroke="#e8710a" stroke-width="1.4"/><text x="460.0" y="125.0" text-anchor="middle" font-weight="600" font-size="11">Firestore</text><text x="460.0" y="138.0" text-anchor="middle" font-size="9" fill="#666">catálogo + auditoría</text><text x="460.0" y="150.0" text-anchor="middle" font-size="9" fill="#666">avisa en vivo</text><rect x="550" y="102" width="145" height="62" rx="8" fill="#fff" stroke="#cfcfcf" stroke-width="1"/><text x="622.5" y="125.0" text-anchor="middle" font-weight="600" font-size="11">Remote Config</text><text x="622.5" y="138.0" text-anchor="middle" font-size="9" fill="#666">señal catalog_version</text><text x="622.5" y="150.0" text-anchor="middle" font-size="9" fill="#666">la escribe el backend</text><rect x="550" y="190" width="145" height="62" rx="8" fill="#fff" stroke="#cfcfcf" stroke-width="1"/><text x="622.5" y="213.0" text-anchor="middle" font-weight="600" font-size="11">App Check</text><text x="622.5" y="226.0" text-anchor="middle" font-size="9" fill="#666">reCAPTCHA Enterprise (web)</text><text x="622.5" y="238.0" text-anchor="middle" font-size="9" fill="#666">App Attest · Play Integrity</text><rect x="385" y="288" width="130" height="62" rx="8" fill="#fff" stroke="#cfcfcf" stroke-width="1"/><text x="450.0" y="311.0" text-anchor="middle" font-weight="600" font-size="11">Cloud Storage</text><text x="450.0" y="324.0" text-anchor="middle" font-size="9" fill="#666">para Firebase · privado</text><text x="450.0" y="336.0" text-anchor="middle" font-size="9" fill="#666">lectura con URL V4</text><rect x="10" y="404" width="700" height="56" rx="8" fill="#fff" stroke="#cfcfcf" stroke-width="1"/><text x="360.0" y="430.0" text-anchor="middle" font-weight="600" font-size="11">Canales Digitales: app web y app Flutter (web hoy; iOS y Android con el mismo código)</text><text x="360.0" y="443.0" text-anchor="middle" font-size="9" fill="#666">sin imágenes empaquetadas en la app · sin polling · cada versión se descarga una vez por dispositivo</text><path d="M290,56 L290,174" fill="none" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#arg)"/><text x="296" y="120" text-anchor="start" font-size="8.5" fill="#666" font-weight="400">foto + token Entra ID</text><path d="M100,178 L100,156" fill="none" stroke="#9a9a9a" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arg)"/><text x="106" y="170" text-anchor="start" font-size="8.5" fill="#666" font-weight="400">valida el token</text><path d="M95,252 L95,284" fill="none" stroke="#0078d4" stroke-width="1.5" marker-end="url(#ara)"/><text x="101" y="272" text-anchor="start" font-size="8.5" fill="#0078d4" font-weight="400">escribe</text><path d="M340,236 L480,236 L480,284" fill="none" stroke="#e8710a" stroke-width="1.5" marker-end="url(#aro)"/><text x="374" y="230" text-anchor="start" font-size="8.5" fill="#e8710a" font-weight="400">o aquí (IMAGE_STORE)</text><path d="M340,196 L440,196 L440,168" fill="none" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#arg)"/><text x="392" y="190" text-anchor="middle" font-size="8.5" fill="#666" font-weight="400">catálogo</text><path d="M525,164 L525,400" fill="none" stroke="#1a7f37" stroke-width="2" marker-end="url(#arp)"/><text x="530" y="278" text-anchor="start" font-size="9" fill="#1a7f37" font-weight="600">aviso en vivo</text><text x="530" y="290" text-anchor="start" font-size="8.5" fill="#1a7f37" font-weight="400">~100 ms, sin polling</text><path d="M190,400 L190,256" fill="none" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#arg)"/><text x="196" y="380" text-anchor="start" font-size="8.5" fill="#666" font-weight="400">pide URL firmada</text><text x="196" y="391" text-anchor="start" font-size="8.5" fill="#666" font-weight="400">+ token App Check</text><path d="M70,400 L70,354" fill="none" stroke="#0078d4" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#ara)"/><text x="64" y="380" text-anchor="end" font-size="8.5" fill="#0078d4" font-weight="400">descarga</text><path d="M430,400 L430,354" fill="none" stroke="#e8710a" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#aro)"/><text x="424" y="380" text-anchor="end" font-size="8.5" fill="#e8710a" font-weight="400">descarga</text><path d="M640,400 L640,256" fill="none" stroke="#9a9a9a" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arg)"/><text x="646" y="330" text-anchor="start" font-size="8.5" fill="#666" font-weight="400">token</text></svg><p class="caption" style="margin-bottom:0">Verde: el aviso en vivo, que reemplaza al polling. Las imágenes se escriben en uno de los dos almacenes según <code>IMAGE_STORE</code>; ambos son privados.</p></div>
+
+<table>
+  <tr><th style="width:24%">Componente</th><th>Responsabilidad</th></tr>
+  <tr><td>Portal de publicación</td><td>Inicio de sesión con Microsoft, carga o generación de una imagen de prueba, publicar, retirar, reactivar y ver la auditoría. En producción lo reemplaza PowerApps con un conector personalizado.</td></tr>
+  <tr><td>Backend Canales</td><td>Valida el token de Entra ID (firma, emisor, audiencia, rol) y la imagen; la guarda con nombre inmutable; actualiza catálogo y auditoría en una transacción; publica la versión en Remote Config; entrega URL firmadas a las apps con App Check.</td></tr>
+  <tr><td>Firestore</td><td>Catálogo <code>cardProducts</code> (o <code>azure_cardProducts</code>) y auditoría. Las reglas permiten leer solo el catálogo; nadie escribe desde las apps.</td></tr>
+  <tr><td>Almacén de imágenes</td><td>Cloud Storage para Firebase o Azure Blob, ambos privados. Caché de un año en el contenido.</td></tr>
+  <tr><td>Apps</td><td>Escuchan el catálogo, filtran por canal (Persona, Empresas), piden la URL firmada solo para versiones nuevas y guardan cada versión en caché local.</td></tr>
+</table>
+
+<div class="figure"><div class="ttl">Vista de despliegue: dos Container Apps claramente diferenciados</div><svg viewBox="0 0 720 332" width="100%" role="img" aria-label="Despliegue en Azure Container Apps"><defs><marker id="dpg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#9a9a9a"/></marker><marker id="dpp" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1a7f37"/></marker><marker id="dpa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0078d4"/></marker><marker id="dpo" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#e8710a"/></marker></defs><rect x="10" y="10" width="470" height="250" rx="10" fill="none" stroke="#0078d4" stroke-dasharray="6 4" stroke-width="1.2"/><text x="22" y="26" font-size="9.5" font-weight="600" fill="#0078d4">Azure · grupo de recursos rg-poc-tarjetas (eastus2)</text><rect x="25" y="36" width="300" height="140" rx="10" fill="none" stroke="#666" stroke-dasharray="6 4" stroke-width="1.2"/><text x="37" y="52" font-size="9.5" font-weight="600" fill="#666">Entorno de Container Apps · cae-poc-tarjetas</text><rect x="40" y="62" width="130" height="98" rx="8" fill="#fdeee6" stroke="#e8710a" stroke-width="1.4"/><text x="105.0" y="97.0" text-anchor="middle" font-weight="600" font-size="10">poc-tarjetas-firebase</text><text x="105.0" y="110.0" text-anchor="middle" font-size="8" fill="#666">IMAGE_STORE=firebase</text><text x="105.0" y="122.0" text-anchor="middle" font-size="8" fill="#666">catálogo cardProducts</text><text x="105.0" y="134.0" text-anchor="middle" font-size="8" fill="#666">etiqueta naranja</text><rect x="182" y="62" width="130" height="98" rx="8" fill="#e8f1fc" stroke="#0078d4" stroke-width="1.4"/><text x="247.0" y="97.0" text-anchor="middle" font-weight="600" font-size="10">poc-tarjetas-azure</text><text x="247.0" y="110.0" text-anchor="middle" font-size="8" fill="#666">IMAGE_STORE=azure</text><text x="247.0" y="122.0" text-anchor="middle" font-size="8" fill="#666">azure_cardProducts</text><text x="247.0" y="134.0" text-anchor="middle" font-size="8" fill="#666">etiqueta azul</text><rect x="340" y="36" width="125" height="56" rx="8" fill="#fff" stroke="#cfcfcf" stroke-width="1"/><text x="402.5" y="62.0" text-anchor="middle" font-weight="600" font-size="11">Container Registry</text><text x="402.5" y="75.0" text-anchor="middle" font-size="9" fill="#666">Basic · az acr build</text><rect x="340" y="104" width="125" height="56" rx="8" fill="#fff" stroke="#cfcfcf" stroke-width="1"/><text x="402.5" y="130.0" text-anchor="middle" font-weight="600" font-size="11">Log Analytics</text><text x="402.5" y="143.0" text-anchor="middle" font-size="9" fill="#666">registros de las apps</text><rect x="25" y="196" width="215" height="52" rx="8" fill="#fff" stroke="#cfcfcf" stroke-width="1"/><text x="132.5" y="220.0" text-anchor="middle" font-weight="600" font-size="11">Identidad administrada</text><text x="132.5" y="233.0" text-anchor="middle" font-size="9" fill="#666">AcrPull · Blob Data Contributor</text><rect x="255" y="196" width="210" height="52" rx="8" fill="#fff" stroke="#cfcfcf" stroke-width="1"/><text x="360.0" y="220.0" text-anchor="middle" font-weight="600" font-size="11">Azure Blob Storage</text><text x="360.0" y="233.0" text-anchor="middle" font-size="9" fill="#666">privado · sin claves compartidas</text><rect x="500" y="10" width="210" height="250" rx="10" fill="none" stroke="#e8710a" stroke-dasharray="6 4" stroke-width="1.2"/><text x="512" y="26" font-size="9.5" font-weight="600" fill="#e8710a">Google Cloud · Firebase</text><rect x="515" y="36" width="180" height="56" rx="8" fill="#fff" stroke="#cfcfcf" stroke-width="1"/><text x="605.0" y="62.0" text-anchor="middle" font-weight="600" font-size="11">Firestore</text><text x="605.0" y="75.0" text-anchor="middle" font-size="9" fill="#666">dos catálogos separados</text><rect x="515" y="104" width="180" height="56" rx="8" fill="#fff" stroke="#cfcfcf" stroke-width="1"/><text x="605.0" y="130.0" text-anchor="middle" font-weight="600" font-size="11">Cloud Storage</text><text x="605.0" y="143.0" text-anchor="middle" font-size="9" fill="#666">privado · URL V4</text><rect x="515" y="172" width="180" height="56" rx="8" fill="#fff" stroke="#cfcfcf" stroke-width="1"/><text x="605.0" y="198.0" text-anchor="middle" font-weight="600" font-size="11">Remote Config + App Check</text><text x="605.0" y="211.0" text-anchor="middle" font-size="9" fill="#666">un parámetro por catálogo</text><path d="M340,64 L329,64" fill="none" stroke="#9a9a9a" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#dpg)"/><path d="M280,160 L280,192" fill="none" stroke="#0078d4" stroke-width="1.5" marker-end="url(#dpa)"/><path d="M105,196 L105,164" fill="none" stroke="#9a9a9a" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#dpg)"/><text x="111" y="184" text-anchor="start" font-size="8.5" fill="#666" font-weight="400">identidad de las apps</text><path d="M325,182 L511,182" fill="none" stroke="#e8710a" stroke-width="1.5" marker-end="url(#dpo)"/><text x="418" y="176" text-anchor="middle" font-size="8.5" fill="#e8710a" font-weight="400">cuenta de servicio (secreto)</text><rect x="10" y="280" width="700" height="44" rx="8" fill="#f5f5f5" stroke="#cfcfcf" stroke-width="1"/><text x="360.0" y="300.0" text-anchor="middle" font-weight="600" font-size="11">Variables de entorno del Container App = configuración (.env)</text><text x="360.0" y="313.0" text-anchor="middle" font-size="9" fill="#666">se cambian en caliente: az containerapp update --set-env-vars … (crea una revisión en segundos)</text></svg><p class="caption" style="margin-bottom:0">Cada despliegue tiene su color (naranja = imágenes en Firebase, azul = imágenes en Azure), su catálogo y su parámetro de Remote Config. Lo publicado en un portal solo aparece en la app del mismo despliegue.</p></div>
+
+<h2 class="pb">Flujos</h2>
+<div class="figure"><div class="ttl">Publicación y aviso en vivo, con los tiempos medidos</div><svg viewBox="0 0 720 262" width="100%" role="img" aria-label="Secuencia de publicación"><defs><marker id="spg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#9a9a9a"/></marker><marker id="spp" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1a7f37"/></marker><marker id="spa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0078d4"/></marker><marker id="spo" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#e8710a"/></marker></defs><rect x="15.0" y="8" width="110" height="30" rx="6" fill="#fff" stroke="#cfcfcf"/><text x="70" y="27" text-anchor="middle" font-size="10.5" fill="#191919" font-weight="600">Portal</text><line x1="70" y1="38" x2="70" y2="240" stroke="#dcdcdc" stroke-dasharray="3 3"/><rect x="160.0" y="8" width="110" height="30" rx="6" fill="#fff" stroke="#cfcfcf"/><text x="215" y="27" text-anchor="middle" font-size="10.5" fill="#191919" font-weight="600">Backend</text><line x1="215" y1="38" x2="215" y2="240" stroke="#dcdcdc" stroke-dasharray="3 3"/><rect x="305.0" y="8" width="110" height="30" rx="6" fill="#fff" stroke="#cfcfcf"/><text x="360" y="27" text-anchor="middle" font-size="10.5" fill="#191919" font-weight="600">Almacén</text><line x1="360" y1="38" x2="360" y2="240" stroke="#dcdcdc" stroke-dasharray="3 3"/><rect x="455.0" y="8" width="100" height="30" rx="6" fill="#fff" stroke="#cfcfcf"/><text x="505" y="27" text-anchor="middle" font-size="10.5" fill="#191919" font-weight="600">Firestore</text><line x1="505" y1="38" x2="505" y2="240" stroke="#dcdcdc" stroke-dasharray="3 3"/><rect x="595.0" y="8" width="100" height="30" rx="6" fill="#fff" stroke="#cfcfcf"/><text x="645" y="27" text-anchor="middle" font-size="10.5" fill="#191919" font-weight="600">Apps</text><line x1="645" y1="38" x2="645" y2="240" stroke="#dcdcdc" stroke-dasharray="3 3"/><path d="M70,64 L211,64" fill="none" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#spg)"/><text x="142.5" y="58" text-anchor="middle" font-size="9.5" fill="#333" font-weight="400">1 · foto + token Entra ID</text><rect x="100.0" y="78" width="230" height="22" rx="5" fill="#fff" stroke="#cfcfcf"/><text x="215" y="93" text-anchor="middle" font-size="9.5" fill="#333" font-weight="400">2 · valida rol, formato, peso y proporción</text><path d="M215,124 L356,124" fill="none" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#spg)"/><text x="287.5" y="118" text-anchor="middle" font-size="9.5" fill="#333" font-weight="400">3 · sube vN-huella.webp (nunca sobrescribe)</text><path d="M215,156 L501,156" fill="none" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#spg)"/><text x="360.0" y="150" text-anchor="middle" font-size="9.5" fill="#333" font-weight="400">4 · transacción: catálogo + auditoría</text><path d="M505,190 L641,190" fill="none" stroke="#1a7f37" stroke-width="2.4" marker-end="url(#spp)"/><text x="575.0" y="184" text-anchor="middle" font-size="9.5" fill="#1a7f37" font-weight="600">5 · aviso en vivo (~100 ms)</text><rect x="545.0" y="208" width="200" height="22" rx="5" fill="#fff" stroke="#cfcfcf"/><text x="645" y="223" text-anchor="middle" font-size="9.5" fill="#333" font-weight="400">6 · pide la imagen nueva (ver abajo)</text><text x="16" y="256" text-anchor="start" font-size="9" fill="#666" font-weight="400">Pasos 1 a 5: 1,5 s con Cloud Storage para Firebase y 2,5–2,9 s con Azure Blob, incluidas la validación y la subida.</text></svg></div>
+<div class="figure"><div class="ttl">Entrega de una imagen: URL firmada, App Check y caché por versión</div><svg viewBox="0 0 720 350" width="100%" role="img" aria-label="Secuencia de entrega de una imagen"><defs><marker id="sig" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#9a9a9a"/></marker><marker id="sip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1a7f37"/></marker><marker id="sia" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0078d4"/></marker><marker id="sio" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#e8710a"/></marker></defs><rect x="12.0" y="8" width="96" height="30" rx="6" fill="#fff" stroke="#cfcfcf"/><text x="60" y="27" text-anchor="middle" font-size="10.5" fill="#191919" font-weight="600">Firestore</text><line x1="60" y1="38" x2="60" y2="328" stroke="#dcdcdc" stroke-dasharray="3 3"/><rect x="140.0" y="8" width="90" height="30" rx="6" fill="#fff" stroke="#cfcfcf"/><text x="185" y="27" text-anchor="middle" font-size="10.5" fill="#191919" font-weight="600">App</text><line x1="185" y1="38" x2="185" y2="328" stroke="#dcdcdc" stroke-dasharray="3 3"/><rect x="265.0" y="8" width="100" height="30" rx="6" fill="#fff" stroke="#cfcfcf"/><text x="315" y="27" text-anchor="middle" font-size="10.5" fill="#191919" font-weight="600">Caché local</text><line x1="315" y1="38" x2="315" y2="328" stroke="#dcdcdc" stroke-dasharray="3 3"/><rect x="405.0" y="8" width="100" height="30" rx="6" fill="#fff" stroke="#cfcfcf"/><text x="455" y="27" text-anchor="middle" font-size="10.5" fill="#191919" font-weight="600">Backend</text><line x1="455" y1="38" x2="455" y2="328" stroke="#dcdcdc" stroke-dasharray="3 3"/><rect x="570.0" y="8" width="110" height="30" rx="6" fill="#fff" stroke="#cfcfcf"/><text x="625" y="27" text-anchor="middle" font-size="10.5" fill="#191919" font-weight="600">Almacén</text><line x1="625" y1="38" x2="625" y2="328" stroke="#dcdcdc" stroke-dasharray="3 3"/><path d="M60,62 L181,62" fill="none" stroke="#1a7f37" stroke-width="2.4" marker-end="url(#sip)"/><text x="122.5" y="56" text-anchor="middle" font-size="9.5" fill="#1a7f37" font-weight="600">1 · aviso: v12</text><path d="M185,92 L311,92" fill="none" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#sig)"/><text x="250.0" y="86" text-anchor="middle" font-size="9.5" fill="#333" font-weight="400">2 · ¿tengo v12? → no</text><path d="M185,124 L451,124" fill="none" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#sig)"/><text x="320.0" y="118" text-anchor="middle" font-size="9.5" fill="#333" font-weight="400">3 · GET /images/url + token App Check</text><rect x="320.0" y="140" width="270" height="22" rx="5" fill="#fff" stroke="#cfcfcf"/><text x="455" y="155" text-anchor="middle" font-size="9.5" fill="#333" font-weight="400">4 · verifica token, versión vigente, límite por IP</text><path d="M455,186 L189,186" fill="none" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#sig)"/><text x="320.0" y="180" text-anchor="middle" font-size="9.5" fill="#333" font-weight="400">5 · URL firmada (10 min)</text><path d="M185,218 L621,218" fill="none" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#sig)"/><text x="405.0" y="212" text-anchor="middle" font-size="9.5" fill="#333" font-weight="400">6 · descarga con la URL firmada</text><path d="M625,250 L189,250" fill="none" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#sig)"/><text x="405.0" y="244" text-anchor="middle" font-size="9.5" fill="#333" font-weight="400">7 · imagen (WebP, ~40 KB)</text><path d="M185,282 L311,282" fill="none" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#sig)"/><text x="250.0" y="276" text-anchor="middle" font-size="9.5" fill="#333" font-weight="400">8 · guarda v12</text><rect x="110.0" y="298" width="150" height="22" rx="5" fill="#fff" stroke="#cfcfcf"/><text x="185" y="313" text-anchor="middle" font-size="9.5" fill="#333" font-weight="400">9 · muestra como blob:</text><text x="16" y="344" text-anchor="start" font-size="9" fill="#666" font-weight="400">Siguientes aperturas: el paso 2 encuentra v12 y no hay tráfico. «Copiar dirección de imagen» solo da un blob: local.</text></svg></div>
+<p>Con la app cerrada no hay aviso: al abrirla, el listener entrega primero lo que hay en caché y luego se pone al día. Sin conexión, la app muestra el último catálogo y las imágenes guardadas.</p>
+
+<h3>Cómo se protegen las imágenes</h3>
+<table>
+  <tr><th style="width:22%">Modo</th><th style="width:27%">Cómo funciona</th><th style="width:25%">A favor</th><th>En contra</th></tr>
+  <tr><td>URL pública</td><td>Lectura anónima con nombre no adivinable.</td><td>Lo más simple.</td><td>Quien tenga la URL ve la imagen. <b>Descartado.</b></td></tr>
+  <tr><td><b>URL firmada + App Check</b> (implementado)</td><td>La app pide la URL al backend con su token; vale 10 minutos.</td><td>Almacén privado sin costo extra; solo la app oficial obtiene URL; la caché por versión se conserva.</td><td>El backend atiende una solicitud liviana por imagen nueva.</td></tr>
+  <tr><td>Front Door Premium (ideal)</td><td>El almacén solo es alcanzable por Private Link; el WAF decide quién entra.</td><td>Almacén sin acceso de red desde Internet; bots y límites en el borde; CDN.</td><td>~US$ 330 al mes de base.</td></tr>
+</table>
+
+<h2 class="pb">Opciones y escenarios</h2>
+<p>La decisión se separa en tres preguntas independientes; cada combinación razonable es un escenario:</p>
 <ul>
-  <li><b>Dónde viven las imágenes:</b> Cloud Storage para Firebase, Azure Blob con lectura por URL, o Azure Blob privado detrás de Front Door.</li>
-  <li><b>Cómo se entera la app de un cambio:</b> listener de Firestore, señal de Remote Config, un servicio de Azure (Web PubSub) o sin aviso, consultando al abrir.</li>
+  <li><b>Dónde viven las imágenes:</b> Cloud Storage para Firebase, Azure Blob, o Azure Blob detrás de Front Door.</li>
+  <li><b>Cómo se entera la app de un cambio:</b> listener de Firestore, señal de Remote Config, un servicio de Azure (Web PubSub) o al abrir la app.</li>
   <li><b>Dónde vive el catálogo:</b> documentos en Firestore o un archivo <code>catalog.json</code> junto a las imágenes.</li>
 </ul>
 
 <table>
-  <tr><th style="width:5%">ID</th><th style="width:21%">Escenario</th><th style="width:17%">Imágenes</th><th style="width:15%">Catálogo</th><th style="width:15%">Aviso</th><th style="width:11%">Estado</th><th class="num">US$ / mes*</th></tr>
-  <tr><td><b>A1</b></td><td>Todo Firebase (Opción A)</td><td>Cloud Storage para Firebase</td><td>Firestore</td><td>Listener de Firestore</td><td class="ok">Probado</td><td class="num">100–160</td></tr>
-  <tr><td><b>A2</b></td><td>Firebase sin Firestore</td><td>Cloud Storage para Firebase</td><td><code>catalog.json</code> en Storage</td><td>Remote Config</td><td class="pend">Diseñado</td><td class="num">75–110</td></tr>
-  <tr><td><b>H1</b></td><td>Híbrido</td><td>Azure Blob, lectura por URL</td><td>Firestore</td><td>Listener de Firestore</td><td class="ok">Probado</td><td class="num">75–135</td></tr>
-  <tr><td><b>H2</b></td><td>Híbrido con CDN</td><td>Azure Blob + Front Door Standard</td><td>Firestore</td><td>Listener de Firestore</td><td class="pend">Diseñado</td><td class="num">125–190</td></tr>
-  <tr><td><b>B</b></td><td>Opción B del documento</td><td>Blob privado + Front Door Premium</td><td><code>catalog.json</code> en Blob</td><td>Remote Config</td><td class="pend">Parcial</td><td class="num">400–450</td></tr>
-  <tr><td><b>C</b></td><td>Todo Azure, sin Firebase</td><td>Blob + Front Door</td><td><code>catalog.json</code> en Blob</td><td>Azure Web PubSub</td><td class="ko">No evaluado</td><td class="num">200–550</td></tr>
-  <tr><td><b>D</b></td><td>Sin aviso en vivo</td><td>Cualquiera</td><td><code>catalog.json</code></td><td>Consulta al abrir</td><td class="pend">Trivial</td><td class="num">75–130</td></tr>
+  <tr><th style="width:5%">ID</th><th style="width:22%">Escenario</th><th style="width:20%">Imágenes</th><th style="width:15%">Catálogo</th><th style="width:15%">Aviso</th><th style="width:11%">Estado</th><th class="num">US$ / mes*</th></tr>
+  <tr><td><b>A1</b></td><td>Todo Firebase</td><td>Cloud Storage para Firebase</td><td>Firestore</td><td>Listener</td><td class="ok">Probado</td><td class="num">100–160</td></tr>
+  <tr><td><b>A2</b></td><td>Firebase sin Firestore</td><td>Cloud Storage para Firebase</td><td><code>catalog.json</code></td><td>Remote Config</td><td class="pend">Diseñado</td><td class="num">75–110</td></tr>
+  <tr><td><b>H1</b></td><td>Azure Blob + Firestore</td><td>Azure Blob privado</td><td>Firestore</td><td>Listener</td><td class="ok">Probado</td><td class="num">75–135</td></tr>
+  <tr><td><b>H2</b></td><td>Híbrido con CDN</td><td>Blob + Front Door Standard</td><td>Firestore</td><td>Listener</td><td class="pend">Diseñado</td><td class="num">125–190</td></tr>
+  <tr><td><b>H3</b></td><td>Ideal corporativo</td><td>Blob + Front Door Premium</td><td>Firestore</td><td>Listener</td><td class="pend">Diseñado</td><td class="num">430–500</td></tr>
+  <tr><td><b>B</b></td><td>Opción B original</td><td>Blob + Front Door Premium</td><td><code>catalog.json</code></td><td>Remote Config</td><td class="pend">Diseñado</td><td class="num">400–450</td></tr>
+  <tr><td><b>C</b></td><td>Todo Azure</td><td>Blob + Front Door</td><td><code>catalog.json</code></td><td>Web PubSub</td><td class="ko">No evaluado</td><td class="num">200–550</td></tr>
+  <tr><td><b>D</b></td><td>Sin aviso en vivo</td><td>Cualquiera</td><td><code>catalog.json</code></td><td>Al abrir</td><td class="pend">Trivial</td><td class="num">75–130</td></tr>
 </table>
-<p class="small">* 1.000 usuarios concurrentes, app móvil, App Check nativo y backend incluido. Estimaciones con los supuestos de la sección de costos; los precios de Azure (Front Door Standard US$ 35 y Premium US$ 330 de base al mes, más tráfico; Web PubSub por unidad de 1.000 conexiones) son de lista y se confirman con la calculadora de Azure.</p>
+<p class="small">* 1.000 usuarios concurrentes, app móvil con App Check nativo, backend incluido. Estimaciones para dimensionar, no cotizaciones; los precios de Azure son de lista (Front Door Standard US$ 35 y Premium US$ 330 de base al mes, más tráfico) y se confirman con la calculadora de Azure.</p>
 
-<div class="figure">
-  <div class="ttl">Cómo elegir: cuatro preguntas, en orden</div>
-  <svg viewBox="0 0 720 392" width="100%" role="img" aria-label="Árbol de decisión de escenarios">
-    <defs>
-      <marker id="d" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#9a9a9a"/></marker>
-    </defs>
-    <g font-size="10.5">
-      <rect x="10" y="10" width="340" height="52" rx="8" fill="#f5f5f5" stroke="#cfcfcf"/>
-      <text x="22" y="32" font-weight="600">1 · ¿Hay que ver el cambio con la app abierta,</text>
-      <text x="22" y="48" font-weight="600">sin reabrirla?</text>
-      <rect x="10" y="100" width="340" height="52" rx="8" fill="#f5f5f5" stroke="#cfcfcf"/>
-      <text x="22" y="122" font-weight="600">2 · ¿Seguridad acepta el arte de marketing</text>
-      <text x="22" y="138" font-weight="600">en Google Cloud?</text>
-      <rect x="10" y="190" width="340" height="52" rx="8" fill="#f5f5f5" stroke="#cfcfcf"/>
-      <text x="22" y="212" font-weight="600">3 · ¿Acepta lectura por URL en Azure,</text>
-      <text x="22" y="228" font-weight="600">con nombres no adivinables?</text>
-      <rect x="10" y="280" width="340" height="52" rx="8" fill="#f5f5f5" stroke="#cfcfcf"/>
-      <text x="22" y="302" font-weight="600">4 · ¿Se puede usar Firebase solo como señal,</text>
-      <text x="22" y="318" font-weight="600">sin datos?</text>
-    </g>
-    <g font-size="10.5">
-      <rect x="440" y="10" width="270" height="52" rx="8" fill="#fff" stroke="#cfcfcf"/>
-      <text x="452" y="32" font-weight="600">D · Sin aviso en vivo</text>
-      <text x="452" y="48" font-size="9" fill="#666">catálogo consultado al abrir la app</text>
-      <rect x="440" y="100" width="270" height="52" rx="8" fill="#e8f1fc" stroke="#257de0" stroke-width="1.5"/>
-      <text x="452" y="122" font-weight="600">A1 · Todo Firebase  ·  probado</text>
-      <text x="452" y="138" font-size="9" fill="#444">A2 si se quiere evitar Firestore</text>
-      <rect x="440" y="190" width="270" height="52" rx="8" fill="#e8f1fc" stroke="#257de0" stroke-width="1.5"/>
-      <text x="452" y="212" font-weight="600">H1 · Híbrido  ·  probado</text>
-      <text x="452" y="228" font-size="9" fill="#444">H2 (con CDN) desde ~10.000 concurrentes</text>
-      <rect x="440" y="280" width="270" height="52" rx="8" fill="#fff" stroke="#cfcfcf"/>
-      <text x="452" y="302" font-weight="600">B · Front Door Premium + Blob privado</text>
-      <text x="452" y="318" font-size="9" fill="#666">aviso con Remote Config</text>
-      <rect x="10" y="352" width="340" height="34" rx="8" fill="#fff" stroke="#cfcfcf"/>
-      <text x="22" y="374" font-weight="600">C · Todo Azure <tspan font-weight="400" font-size="9" fill="#666">(aviso propio con Web PubSub)</tspan></text>
-    </g>
-    <g stroke="#9a9a9a" stroke-width="1.5" fill="none">
-      <line x1="350" y1="36" x2="436" y2="36" marker-end="url(#d)"/>
-      <line x1="350" y1="126" x2="436" y2="126" marker-end="url(#d)"/>
-      <line x1="350" y1="216" x2="436" y2="216" marker-end="url(#d)"/>
-      <line x1="350" y1="306" x2="436" y2="306" marker-end="url(#d)"/>
-      <line x1="180" y1="62" x2="180" y2="96" marker-end="url(#d)"/>
-      <line x1="180" y1="152" x2="180" y2="186" marker-end="url(#d)"/>
-      <line x1="180" y1="242" x2="180" y2="276" marker-end="url(#d)"/>
-      <line x1="180" y1="332" x2="180" y2="348" marker-end="url(#d)"/>
-    </g>
-    <g font-size="9.5" font-weight="600" fill="#444">
-      <text x="393" y="30" text-anchor="middle">No</text>
-      <text x="393" y="120" text-anchor="middle">Sí</text>
-      <text x="393" y="210" text-anchor="middle">Sí</text>
-      <text x="393" y="300" text-anchor="middle">Sí</text>
-      <text x="188" y="83">Sí</text>
-      <text x="188" y="173">No</text>
-      <text x="188" y="263">No</text>
-      <text x="188" y="345">No</text>
-    </g>
-  </svg>
-  <p class="caption" style="margin-bottom:0">En azul, los escenarios probados en la PoC. La pregunta 2 es la que el documento original deja abierta para Seguridad y Cumplimiento.</p>
-</div>
+<div class="figure"><div class="ttl">Cómo elegir: cuatro preguntas, en orden</div><svg viewBox="0 0 720 420" width="100%" role="img" aria-label="Árbol de decisión"><defs><marker id="dtg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#9a9a9a"/></marker><marker id="dtp" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1a7f37"/></marker><marker id="dta" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0078d4"/></marker><marker id="dto" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#e8710a"/></marker></defs><rect x="10" y="10" width="360" height="54" rx="8" fill="#f5f5f5" stroke="#cfcfcf"/><text x="22" y="33" text-anchor="start" font-size="10.5" fill="#191919" font-weight="600">1 · ¿Hay que ver el cambio con la app abierta,</text><text x="22" y="49" text-anchor="start" font-size="10.5" fill="#191919" font-weight="600">sin polling?</text><rect x="450" y="10" width="260" height="54" rx="8" fill="#fff" stroke="#cfcfcf" stroke-width="1"/><text x="460" y="35.0" text-anchor="start" font-weight="600" font-size="10.5">D · Sin aviso en vivo</text><text x="460" y="48.0" text-anchor="start" font-size="8.5" fill="#666">catálogo consultado al abrir</text><path d="M370,37 L446,37" fill="none" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#dtg)"/><text x="408" y="31" text-anchor="middle" font-size="9.5" fill="#444" font-weight="600">No</text><path d="M190,64 L190,94" fill="none" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#dtg)"/><text x="198" y="84" text-anchor="start" font-size="9.5" fill="#444" font-weight="600">Sí</text><rect x="10" y="98" width="360" height="54" rx="8" fill="#f5f5f5" stroke="#cfcfcf"/><text x="22" y="121" text-anchor="start" font-size="10.5" fill="#191919" font-weight="600">2 · ¿La política permite usar Firebase para</text><text x="22" y="137" text-anchor="start" font-size="10.5" fill="#191919" font-weight="600">el catálogo y el aviso (sin datos personales)?</text><rect x="450" y="98" width="260" height="54" rx="8" fill="#fff" stroke="#cfcfcf" stroke-width="1"/><text x="460" y="123.0" text-anchor="start" font-weight="600" font-size="10.5">C · Todo Azure</text><text x="460" y="136.0" text-anchor="start" font-size="8.5" fill="#666">aviso propio con Web PubSub</text><path d="M370,125 L446,125" fill="none" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#dtg)"/><text x="408" y="119" text-anchor="middle" font-size="9.5" fill="#444" font-weight="600">No</text><path d="M190,152 L190,182" fill="none" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#dtg)"/><text x="198" y="172" text-anchor="start" font-size="9.5" fill="#444" font-weight="600">Sí</text><rect x="10" y="186" width="360" height="54" rx="8" fill="#f5f5f5" stroke="#cfcfcf"/><text x="22" y="209" text-anchor="start" font-size="10.5" fill="#191919" font-weight="600">3 · ¿El contenido debe vivir en Azure (nube</text><text x="22" y="225" text-anchor="start" font-size="10.5" fill="#191919" font-weight="600">principal) o supera 5 GB?</text><rect x="450" y="186" width="260" height="54" rx="8" fill="#fdeee6" stroke="#e8710a" stroke-width="1.4"/><text x="460" y="211.0" text-anchor="start" font-weight="600" font-size="10.5">A1 · Todo Firebase</text><text x="460" y="224.0" text-anchor="start" font-size="8.5" fill="#666">probado · URL firmadas</text><path d="M370,213 L446,213" fill="none" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#dtg)"/><text x="408" y="207" text-anchor="middle" font-size="9.5" fill="#444" font-weight="600">No</text><path d="M190,240 L190,270" fill="none" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#dtg)"/><text x="198" y="260" text-anchor="start" font-size="9.5" fill="#444" font-weight="600">Sí</text><rect x="10" y="274" width="360" height="54" rx="8" fill="#f5f5f5" stroke="#cfcfcf"/><text x="22" y="297" text-anchor="start" font-size="10.5" fill="#191919" font-weight="600">4 · ¿Seguridad exige WAF, bots y almacén sin</text><text x="22" y="313" text-anchor="start" font-size="10.5" fill="#191919" font-weight="600">acceso desde Internet, o &gt; 10.000 concurrentes?</text><rect x="450" y="274" width="260" height="54" rx="8" fill="#e8f1fc" stroke="#0078d4" stroke-width="1.4"/><text x="460" y="299.0" text-anchor="start" font-weight="600" font-size="10.5">H1 · Azure Blob + Firestore</text><text x="460" y="312.0" text-anchor="start" font-size="8.5" fill="#666">probado · recomendado para producción</text><path d="M370,301 L446,301" fill="none" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#dtg)"/><text x="408" y="295" text-anchor="middle" font-size="9.5" fill="#444" font-weight="600">No</text><path d="M190,328 L190,358" fill="none" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#dtg)"/><text x="198" y="348" text-anchor="start" font-size="9.5" fill="#444" font-weight="600">Sí</text><rect x="10" y="362" width="700" height="50" rx="8" fill="#e8f1fc" stroke="#0078d4" stroke-width="1.6"/><text x="360.0" y="385.0" text-anchor="middle" font-weight="600" font-size="10.5">H3 · Escenario ideal corporativo: Azure Blob privado + Front Door Premium (WAF, Private Link) + Firestore</text><text x="360.0" y="398.0" text-anchor="middle" font-size="8.5" fill="#666">diseñado · se activa con el crecimiento o una exigencia de Seguridad · equivalente en Google Cloud: Cloud CDN + Cloud Armor</text></svg><p class="caption" style="margin-bottom:0">Naranja y azul: los escenarios probados. La institución usa Azure como nube principal, por eso la pregunta 3 lleva a H1 y la 4 a H3.</p></div>
 
-<div class="figure">
-  <div class="ttl">Costo mensual estimado por escenario con 1.000 usuarios concurrentes (US$, rango)</div>
-  <svg viewBox="0 0 720 300" width="100%" role="img" aria-label="Costo mensual por escenario">
-    <g stroke="#ececec">
-      <line x1="250" y1="8" x2="250" y2="270"/><line x1="320" y1="8" x2="320" y2="270"/><line x1="390" y1="8" x2="390" y2="270"/><line x1="460" y1="8" x2="460" y2="270"/><line x1="530" y1="8" x2="530" y2="270"/><line x1="600" y1="8" x2="600" y2="270"/><line x1="670" y1="8" x2="670" y2="270"/>
-    </g>
-    <g font-size="9" fill="#666" text-anchor="middle">
-      <text x="250" y="286">0</text><text x="320" y="286">100</text><text x="390" y="286">200</text><text x="460" y="286">300</text><text x="530" y="286">400</text><text x="600" y="286">500</text><text x="670" y="286">600</text>
-    </g>
-    <g font-size="10" fill="#191919">
-      <text x="0" y="24" font-weight="600">A1 · Todo Firebase</text><text x="0" y="37" font-size="8.5" fill="#666">probado</text>
-      <text x="0" y="61" font-weight="600">A2 · Firebase sin Firestore</text><text x="0" y="74" font-size="8.5" fill="#666">diseñado</text>
-      <text x="0" y="98" font-weight="600">H1 · Híbrido</text><text x="0" y="111" font-size="8.5" fill="#666">probado</text>
-      <text x="0" y="135" font-weight="600">H2 · Híbrido con CDN</text><text x="0" y="148" font-size="8.5" fill="#666">diseñado</text>
-      <text x="0" y="172" font-weight="600">B · Front Door Premium</text><text x="0" y="185" font-size="8.5" fill="#666">parcial</text>
-      <text x="0" y="209" font-weight="600">C · Todo Azure</text><text x="0" y="222" font-size="8.5" fill="#666">no evaluado</text>
-      <text x="0" y="246" font-weight="600">D · Sin aviso en vivo</text><text x="0" y="259" font-size="8.5" fill="#666">trivial</text>
-    </g>
-    <g fill="#257de0">
-      <rect x="320" y="15" width="42" height="16" rx="4"/>
-      <rect x="302.5" y="52" width="24.5" height="16" rx="4"/>
-      <rect x="302.5" y="89" width="42" height="16" rx="4"/>
-      <rect x="337.5" y="126" width="45.5" height="16" rx="4"/>
-      <rect x="530" y="163" width="35" height="16" rx="4"/>
-      <rect x="390" y="200" width="35" height="16" rx="4"/>
-      <rect x="302.5" y="237" width="38.5" height="16" rx="4"/>
-    </g>
-    <line x1="425" y1="208" x2="635" y2="208" stroke="#257de0" stroke-width="2" stroke-dasharray="4 3"/>
-    <g font-size="10" font-weight="600" fill="#191919">
-      <text x="368" y="27">100–160</text>
-      <text x="333" y="64">75–110</text>
-      <text x="350" y="101">75–135</text>
-      <text x="389" y="138">125–190</text>
-      <text x="571" y="175">400–450</text>
-      <text x="641" y="212">200–550</text>
-      <text x="347" y="249">75–130</text>
-    </g>
-  </svg>
-</div>
-<p class="caption">Cada barra va del mínimo al máximo estimado. En C, la parte punteada es el costo con Front Door Premium (almacenamiento privado). Lo que separa a B y C del resto no es el aviso sino el costo base de Front Door Premium. A esta escala las diferencias entre A1, A2, H1 y D son pequeñas; pesan más el gobierno de los datos y el esfuerzo de operación.</p>
+<div class="figure"><div class="ttl">Costo mensual estimado por escenario con 1.000 usuarios concurrentes (US$)</div><svg viewBox="0 0 720 340" width="100%" role="img" aria-label="Costo mensual por escenario"><line x1="250.0" y1="8" x2="250.0" y2="316" stroke="#ececec"/><text x="250.0" y="332" text-anchor="middle" font-size="9" fill="#666" font-weight="400">0</text><line x1="320.0" y1="8" x2="320.0" y2="316" stroke="#ececec"/><text x="320.0" y="332" text-anchor="middle" font-size="9" fill="#666" font-weight="400">100</text><line x1="390.0" y1="8" x2="390.0" y2="316" stroke="#ececec"/><text x="390.0" y="332" text-anchor="middle" font-size="9" fill="#666" font-weight="400">200</text><line x1="460.0" y1="8" x2="460.0" y2="316" stroke="#ececec"/><text x="460.0" y="332" text-anchor="middle" font-size="9" fill="#666" font-weight="400">300</text><line x1="530.0" y1="8" x2="530.0" y2="316" stroke="#ececec"/><text x="530.0" y="332" text-anchor="middle" font-size="9" fill="#666" font-weight="400">400</text><line x1="600.0" y1="8" x2="600.0" y2="316" stroke="#ececec"/><text x="600.0" y="332" text-anchor="middle" font-size="9" fill="#666" font-weight="400">500</text><line x1="670.0" y1="8" x2="670.0" y2="316" stroke="#ececec"/><text x="670.0" y="332" text-anchor="middle" font-size="9" fill="#666" font-weight="400">600</text><text x="0" y="24" text-anchor="start" font-size="10" fill="#191919" font-weight="600">A1 · Todo Firebase</text><text x="0" y="37" text-anchor="start" font-size="8.5" fill="#666" font-weight="400">probado</text><rect x="320.0" y="15" width="42.0" height="16" rx="4" fill="#e8710a"/><text x="368.0" y="27" text-anchor="start" font-size="10" fill="#191919" font-weight="600">100–160</text><text x="0" y="61" text-anchor="start" font-size="10" fill="#191919" font-weight="600">A2 · Firebase sin Firestore</text><text x="0" y="74" text-anchor="start" font-size="8.5" fill="#666" font-weight="400">diseñado</text><rect x="302.5" y="52" width="24.5" height="16" rx="4" fill="#e8710a"/><text x="333.0" y="64" text-anchor="start" font-size="10" fill="#191919" font-weight="600">75–110</text><text x="0" y="98" text-anchor="start" font-size="10" fill="#191919" font-weight="600">H1 · Azure Blob + Firestore</text><text x="0" y="111" text-anchor="start" font-size="8.5" fill="#666" font-weight="400">probado · recomendado</text><rect x="302.5" y="89" width="42.0" height="16" rx="4" fill="#0078d4"/><text x="350.5" y="101" text-anchor="start" font-size="10" fill="#191919" font-weight="600">75–135</text><text x="0" y="135" text-anchor="start" font-size="10" fill="#191919" font-weight="600">H2 · Híbrido con CDN</text><text x="0" y="148" text-anchor="start" font-size="8.5" fill="#666" font-weight="400">diseñado</text><rect x="337.5" y="126" width="45.5" height="16" rx="4" fill="#0078d4"/><text x="389.0" y="138" text-anchor="start" font-size="10" fill="#191919" font-weight="600">125–190</text><text x="0" y="172" text-anchor="start" font-size="10" fill="#191919" font-weight="600">H3 · Ideal: Front Door Premium</text><text x="0" y="185" text-anchor="start" font-size="8.5" fill="#666" font-weight="400">diseñado</text><rect x="551.0" y="163" width="49.0" height="16" rx="4" fill="#0078d4"/><text x="606.0" y="175" text-anchor="start" font-size="10" fill="#191919" font-weight="600">430–500</text><text x="0" y="209" text-anchor="start" font-size="10" fill="#191919" font-weight="600">B · Opción B original</text><text x="0" y="222" text-anchor="start" font-size="8.5" fill="#666" font-weight="400">diseñado</text><rect x="530.0" y="200" width="35.0" height="16" rx="4" fill="#0078d4"/><text x="571.0" y="212" text-anchor="start" font-size="10" fill="#191919" font-weight="600">400–450</text><text x="0" y="246" text-anchor="start" font-size="10" fill="#191919" font-weight="600">C · Todo Azure</text><text x="0" y="259" text-anchor="start" font-size="8.5" fill="#666" font-weight="400">no evaluado</text><rect x="390.0" y="237" width="244.99999999999997" height="16" rx="4" fill="#0078d4"/><text x="641.0" y="249" text-anchor="start" font-size="10" fill="#191919" font-weight="600">200–550</text><text x="0" y="283" text-anchor="start" font-size="10" fill="#191919" font-weight="600">D · Sin aviso en vivo</text><text x="0" y="296" text-anchor="start" font-size="8.5" fill="#666" font-weight="400">trivial</text><rect x="302.5" y="274" width="38.5" height="16" rx="4" fill="#9a9a9a"/><text x="347.0" y="286" text-anchor="start" font-size="10" fill="#191919" font-weight="600">75–130</text></svg><p class="caption" style="margin-bottom:0">Lo que separa a H3, B y C del resto no es el aviso sino el costo base de Front Door Premium. A esta escala las diferencias entre A1, A2, H1 y D son pequeñas.</p></div>
 
-<h3>Pros y contras de cada escenario</h3>
-<div class="two">
-  <div class="box sc">
-    <h3>A1 · Todo Firebase <span class="tag">probado</span></h3>
-    <p class="small">Firestore guarda el catálogo y avisa; Cloud Storage para Firebase guarda las imágenes. Es la Opción A del documento.</p>
-    <ul class="pro">
-      <li>Un proveedor, una consola y una factura.</li>
-      <li>Aviso en ~100 ms por producto: nuevo, cambiado o retirado.</li>
-      <li>Caché sin conexión del catálogo incluido en el SDK.</li>
-      <li>Publicación más rápida medida: ~1,5 s.</li>
-      <li>Reglas de seguridad y App Check en el mismo sistema.</li>
-    </ul>
-    <ul class="con">
-      <li>Imágenes y catálogo en Google Cloud.</li>
-      <li>Exige el plan Blaze.</li>
-      <li>Sin CDN por defecto: transferencia a ~US$ 0,12 por GB.</li>
-      <li>Imágenes legibles por URL; App Check en web cobra por verificación.</li>
-    </ul>
-    <p class="small"><b>Elegir si</b> Seguridad acepta el arte de marketing en Google Cloud.</p>
-  </div>
-  <div class="box sc">
-    <h3>A2 · Firebase sin Firestore <span class="tag">diseñado</span></h3>
-    <p class="small">Las imágenes y un <code>catalog.json</code> viven en Cloud Storage; Remote Config en tiempo real avisa la versión. La PoC ya publica la señal <code>catalog_version</code>.</p>
-    <ul class="pro">
-      <li>Remote Config no tiene costo, tampoco en tiempo real.</li>
-      <li>No hay lecturas facturadas por apertura.</li>
-      <li>Mismo modelo que la Opción B: deja preparado un cambio a Azure.</li>
-    </ul>
-    <ul class="con">
-      <li>Cada cambio descarga el catálogo completo.</li>
-      <li>Remote Config se pausa en segundo plano: hace falta un fetch al abrir.</li>
-      <li>El caché sin conexión del catálogo hay que programarlo.</li>
-      <li>La auditoría necesita otra base de datos.</li>
-      <li>Dos piezas (versión y archivo) que deben quedar consistentes.</li>
-    </ul>
-    <p class="small"><b>Elegir si</b> se quiere el menor costo por apertura o un camino directo a B.</p>
-  </div>
-</div>
-<div class="two">
-  <div class="box sc">
-    <h3>H1 · Híbrido <span class="tag">probado</span></h3>
-    <p class="small">Firestore guarda el catálogo y avisa; Azure Blob guarda las imágenes con lectura por URL. Es la tercera opción que agregó la PoC.</p>
-    <ul class="pro">
-      <li>El contenido vive en Azure, bajo el gobierno actual.</li>
-      <li>Mismo aviso y caché que A1.</li>
-      <li>100 GB de salida al mes sin costo en Azure.</li>
-      <li>Acceso solo con identidad de Entra ID, sin claves compartidas.</li>
-      <li>Se cambia de A1 a H1 sin tocar las apps (probado).</li>
-    </ul>
-    <ul class="con">
-      <li>Dos nubes, dos facturas y dos equipos.</li>
-      <li>Catálogo y aviso siguen en Google Cloud.</li>
-      <li>Publicación más lenta medida: 2,5–2,9 s.</li>
-      <li>Lectura pública por URL; App Check no protege el Blob.</li>
-    </ul>
-    <p class="small"><b>Elegir si</b> Seguridad exige Azure para el contenido y acepta lectura por URL.</p>
-  </div>
-  <div class="box sc">
-    <h3>H2 · Híbrido con CDN <span class="tag">diseñado</span></h3>
-    <p class="small">H1 con Azure Front Door Standard delante del Blob.</p>
-    <ul class="pro">
-      <li>Caché en el borde: primera descarga más rápida y menos tráfico al origen.</li>
-      <li>Dominio propio del banco para las imágenes.</li>
-      <li>WAF con reglas personalizadas.</li>
-      <li>No hace falta purgar el caché: los nombres son inmutables.</li>
-    </ul>
-    <ul class="con">
-      <li>US$ 35 al mes de base, más transferencia y solicitudes.</li>
-      <li>El Blob sigue con acceso público: Standard no tiene Private Link.</li>
-      <li>Una pieza más para operar.</li>
-    </ul>
-    <p class="small"><b>Elegir si</b> H1 llega a ~10.000 concurrentes o se quiere dominio propio.</p>
-  </div>
-</div>
-<div class="two">
-  <div class="box sc">
-    <h3>B · Front Door Premium + Blob privado <span class="tag">parcial</span></h3>
-    <p class="small">Blob sin acceso público, alcanzado por Private Link; <code>catalog.json</code> en Blob y señal en Remote Config. Es la Opción B del documento.</p>
-    <ul class="pro">
-      <li>Almacenamiento sin acceso desde internet.</li>
-      <li>WAF administrado y protección contra bots.</li>
-      <li>Imágenes y catálogo en Azure; Firebase solo lleva un número de versión.</li>
-    </ul>
-    <ul class="con">
-      <li>US$ 330 al mes de base: más que todo lo demás junto a esta escala.</li>
-      <li>Aprobar el private endpoint; mayor esfuerzo de implementación.</li>
-      <li>Remote Config se pausa en segundo plano; cada cambio baja el catálogo completo.</li>
-      <li>Sigue habiendo dos proveedores.</li>
-    </ul>
-    <p class="small"><b>Elegir si</b> Seguridad exige almacenamiento privado.</p>
-  </div>
-  <div class="box sc">
-    <h3>C · Todo Azure <span class="tag">no evaluado</span></h3>
-    <p class="small">Blob y Front Door para el contenido; Azure Web PubSub (WebSocket) reemplaza el aviso de Firebase.</p>
-    <ul class="pro">
-      <li>Un solo proveedor, bajo Entra ID y el gobierno actual.</li>
-      <li>Sin dependencia de Google.</li>
-      <li>WebSocket estándar en web y móvil.</li>
-    </ul>
-    <ul class="con">
-      <li>Hay que construir lo que Firestore trae: reconexión, puesta al día y caché sin conexión.</li>
-      <li>Cada app pide un token de conexión al backend: el backend entra en el camino de lectura y escala con los usuarios.</li>
-      <li>Web PubSub se cobra por cada 1.000 conexiones: crece en proporción a los usuarios.</li>
-      <li>Sin equivalente directo a App Check; requiere una PoC nueva.</li>
-    </ul>
-    <p class="small"><b>Elegir si</b> la política exige no usar ningún servicio de Google.</p>
-  </div>
-</div>
-<div class="two">
-  <div class="box sc">
-    <h3>D · Sin aviso en vivo <span class="tag">trivial</span></h3>
-    <p class="small">La app pide un <code>catalog.json</code> al abrirse, con ETag, desde Cloud Storage, Blob o un CDN.</p>
-    <ul class="pro">
-      <li>Lo más simple, con cualquier proveedor y sin conexiones abiertas.</li>
-      <li>Con CDN y ETag, una consulta sin cambios cuesta casi nada.</li>
-      <li>Como las fotos cambian poco, la mayoría ve el cambio en la siguiente apertura.</li>
-    </ul>
-    <ul class="con">
-      <li>No cumple el requisito de push: con la app abierta no se ve el cambio.</li>
-      <li>Un retiro urgente (por ejemplo, legal) no se refleja hasta reabrir.</li>
-      <li>Si se compensa con polling, gasta batería y datos; con Firestore, polling cada 60 s cuesta ~US$ 310 al mes.</li>
-    </ul>
+<h2 class="pb">Detalle de cada escenario</h2>
+<p class="small">En cada diagrama: naranja = Google Cloud, azul = Azure. Flecha verde = aviso en vivo; flecha punteada = la app pregunta.</p>
+<div class="two"><div class="box sc">
+    <h3>A1 · Todo Firebase <span class="tag">probado</span><span class="cost-tag">US$ 100–160/mes</span></h3>
+    <svg viewBox="0 0 400 130" width="100%" role="img" aria-label="Diagrama del escenario"><defs><marker id="s1g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#9a9a9a"/></marker><marker id="s1p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1a7f37"/></marker><marker id="s1a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0078d4"/></marker><marker id="s1o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#e8710a"/></marker></defs><rect x="6" y="48" width="70" height="34" rx="8" fill="#fff" stroke="#cfcfcf" stroke-width="1"/><text x="41.0" y="69.0" text-anchor="middle" font-weight="600" font-size="10">Backend</text><rect x="100" y="8" width="140" height="44" rx="8" fill="#fdeee6" stroke="#e8710a" stroke-width="1"/><text x="170.0" y="28.0" text-anchor="middle" font-weight="600" font-size="10">Firestore</text><text x="170.0" y="41.0" text-anchor="middle" font-size="8" fill="#666">catálogo + aviso</text><rect x="100" y="80" width="140" height="44" rx="8" fill="#fdeee6" stroke="#e8710a" stroke-width="1"/><text x="170.0" y="100.0" text-anchor="middle" font-weight="600" font-size="10">Cloud Storage</text><text x="170.0" y="113.0" text-anchor="middle" font-size="8" fill="#666">privado · URL V4</text><rect x="326" y="46" width="68" height="38" rx="8" fill="#fff" stroke="#cfcfcf" stroke-width="1"/><text x="360.0" y="69.0" text-anchor="middle" font-weight="600" font-size="10">Apps</text><path d="M76,58 L96,36" fill="none" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#s1g)"/><path d="M76,72 L96,96" fill="none" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#s1g)"/><path d="M240,30 L322,56" fill="none" stroke="#1a7f37" stroke-width="2.2" marker-end="url(#s1p)"/><text x="283" y="34" text-anchor="middle" font-size="8.5" fill="#1a7f37" font-weight="600">aviso en vivo</text><path d="M240,100 L322,76" fill="none" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#s1g)"/><text x="290" y="104" text-anchor="middle" font-size="8.5" fill="#666" font-weight="400">imágenes</text></svg>
+    <p class="small">Firestore guarda el catálogo y avisa; Cloud Storage para Firebase guarda las imágenes. Es la Opción A del documento original y uno de los dos despliegues activos (<code>poc-tarjetas-firebase</code>).</p>
+    <ul class="pro"><li>Un proveedor para datos, una consola y una factura.</li><li>Aviso en ~100 ms; publicación más rápida medida: ~1,5 s.</li><li>Reglas de seguridad y App Check en el mismo sistema.</li><li>5 GB de almacenamiento sin costo: cubre la PoC con holgura.</li></ul>
+    <ul class="con"><li>Imágenes en Google Cloud, fuera de la nube principal.</li><li>Exige el plan Blaze.</li><li>Sin CDN por defecto: transferencia a ~US$ 0,12 por GB.</li></ul>
+    <p class="small"><b>Elegir si</b> el volumen es chico (&lt; 5 GB) y Seguridad acepta el arte de marketing en Google Cloud.</p>
+  </div><div class="box sc">
+    <h3>A2 · Firebase sin Firestore <span class="tag">diseñado</span><span class="cost-tag">US$ 75–110/mes</span></h3>
+    <svg viewBox="0 0 400 130" width="100%" role="img" aria-label="Diagrama del escenario"><defs><marker id="s2g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#9a9a9a"/></marker><marker id="s2p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1a7f37"/></marker><marker id="s2a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0078d4"/></marker><marker id="s2o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#e8710a"/></marker></defs><rect x="6" y="48" width="70" height="34" rx="8" fill="#fff" stroke="#cfcfcf" stroke-width="1"/><text x="41.0" y="69.0" text-anchor="middle" font-weight="600" font-size="10">Backend</text><rect x="100" y="8" width="140" height="44" rx="8" fill="#fdeee6" stroke="#e8710a" stroke-width="1"/><text x="170.0" y="28.0" text-anchor="middle" font-weight="600" font-size="10">Remote Config</text><text x="170.0" y="41.0" text-anchor="middle" font-size="8" fill="#666">señal de versión</text><rect x="100" y="80" width="140" height="44" rx="8" fill="#fdeee6" stroke="#e8710a" stroke-width="1"/><text x="170.0" y="100.0" text-anchor="middle" font-weight="600" font-size="10">Cloud Storage</text><text x="170.0" y="113.0" text-anchor="middle" font-size="8" fill="#666">imágenes + catalog.json</text><rect x="326" y="46" width="68" height="38" rx="8" fill="#fff" stroke="#cfcfcf" stroke-width="1"/><text x="360.0" y="69.0" text-anchor="middle" font-weight="600" font-size="10">Apps</text><path d="M76,58 L96,36" fill="none" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#s2g)"/><path d="M76,72 L96,96" fill="none" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#s2g)"/><path d="M240,30 L322,56" fill="none" stroke="#1a7f37" stroke-width="2.2" marker-end="url(#s2p)"/><text x="283" y="34" text-anchor="middle" font-size="8.5" fill="#1a7f37" font-weight="600">señal</text><path d="M240,100 L322,76" fill="none" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#s2g)"/><text x="290" y="104" text-anchor="middle" font-size="8.5" fill="#666" font-weight="400">imágenes</text></svg>
+    <p class="small">Imágenes y un <code>catalog.json</code> en Cloud Storage; Remote Config en tiempo real avisa la versión. La PoC ya publica la señal <code>catalog_version</code>.</p>
+    <ul class="pro"><li>Remote Config no tiene costo, tampoco en tiempo real.</li><li>No hay lecturas facturadas por apertura.</li></ul>
+    <ul class="con"><li>Cada cambio descarga el catálogo completo.</li><li>Remote Config se pausa en segundo plano: hace falta un fetch al abrir.</li><li>La auditoría necesita otra base de datos.</li></ul>
+    <p class="small"><b>Elegir si</b> se busca el menor costo por apertura y se acepta más código en la app.</p>
+  </div></div><div class="two"><div class="box sc">
+    <h3>H1 · Azure Blob + Firestore <span class="tag">probado · recomendado</span><span class="cost-tag">US$ 75–135/mes</span></h3>
+    <svg viewBox="0 0 400 130" width="100%" role="img" aria-label="Diagrama del escenario"><defs><marker id="s3g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#9a9a9a"/></marker><marker id="s3p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1a7f37"/></marker><marker id="s3a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0078d4"/></marker><marker id="s3o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#e8710a"/></marker></defs><rect x="6" y="48" width="70" height="34" rx="8" fill="#fff" stroke="#cfcfcf" stroke-width="1"/><text x="41.0" y="69.0" text-anchor="middle" font-weight="600" font-size="10">Backend</text><rect x="100" y="8" width="140" height="44" rx="8" fill="#fdeee6" stroke="#e8710a" stroke-width="1"/><text x="170.0" y="28.0" text-anchor="middle" font-weight="600" font-size="10">Firestore</text><text x="170.0" y="41.0" text-anchor="middle" font-size="8" fill="#666">catálogo + aviso</text><rect x="100" y="80" width="140" height="44" rx="8" fill="#e8f1fc" stroke="#0078d4" stroke-width="1"/><text x="170.0" y="100.0" text-anchor="middle" font-weight="600" font-size="10">Azure Blob</text><text x="170.0" y="113.0" text-anchor="middle" font-size="8" fill="#666">privado · SAS</text><rect x="326" y="46" width="68" height="38" rx="8" fill="#fff" stroke="#cfcfcf" stroke-width="1"/><text x="360.0" y="69.0" text-anchor="middle" font-weight="600" font-size="10">Apps</text><path d="M76,58 L96,36" fill="none" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#s3g)"/><path d="M76,72 L96,96" fill="none" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#s3g)"/><path d="M240,30 L322,56" fill="none" stroke="#1a7f37" stroke-width="2.2" marker-end="url(#s3p)"/><text x="283" y="34" text-anchor="middle" font-size="8.5" fill="#1a7f37" font-weight="600">aviso en vivo</text><path d="M240,100 L322,76" fill="none" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#s3g)"/><text x="290" y="104" text-anchor="middle" font-size="8.5" fill="#666" font-weight="400">imágenes</text></svg>
+    <p class="small">Firestore guarda el catálogo y avisa; las imágenes viven en Azure Blob Storage, privado, con SAS de delegación de usuario. Es el segundo despliegue activo (<code>poc-tarjetas-azure</code>).</p>
+    <ul class="pro"><li>El contenido vive en Azure, la nube principal, bajo Entra ID y sin claves.</li><li>Mismo aviso y caché que A1; las apps no cambian.</li><li>Sin límite práctico de espacio; 100 GB de salida al mes sin costo.</li><li>Paso natural hacia H3: solo se agrega Front Door.</li></ul>
+    <ul class="con"><li>Dos nubes, dos facturas.</li><li>Catálogo y aviso siguen en Google Cloud (sin datos personales).</li><li>Publicación algo más lenta: 2,5–2,9 s.</li></ul>
+    <p class="small"><b>Elegir si</b> el contenido debe vivir en Azure o supera 5 GB. <b>Es el paso recomendado para producción.</b></p>
+  </div><div class="box sc">
+    <h3>H2 · Híbrido con CDN <span class="tag">diseñado</span><span class="cost-tag">US$ 125–190/mes</span></h3>
+    <svg viewBox="0 0 400 130" width="100%" role="img" aria-label="Diagrama del escenario"><defs><marker id="s4g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#9a9a9a"/></marker><marker id="s4p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1a7f37"/></marker><marker id="s4a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0078d4"/></marker><marker id="s4o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#e8710a"/></marker></defs><rect x="6" y="48" width="70" height="34" rx="8" fill="#fff" stroke="#cfcfcf" stroke-width="1"/><text x="41.0" y="69.0" text-anchor="middle" font-weight="600" font-size="10">Backend</text><rect x="100" y="8" width="140" height="44" rx="8" fill="#fdeee6" stroke="#e8710a" stroke-width="1"/><text x="170.0" y="28.0" text-anchor="middle" font-weight="600" font-size="10">Firestore</text><text x="170.0" y="41.0" text-anchor="middle" font-size="8" fill="#666">catálogo + aviso</text><rect x="100" y="80" width="110" height="44" rx="8" fill="#e8f1fc" stroke="#0078d4" stroke-width="1"/><text x="155.0" y="100.0" text-anchor="middle" font-weight="600" font-size="10">Azure Blob</text><text x="155.0" y="113.0" text-anchor="middle" font-size="8" fill="#666">lectura por URL</text><rect x="326" y="46" width="68" height="38" rx="8" fill="#fff" stroke="#cfcfcf" stroke-width="1"/><text x="360.0" y="69.0" text-anchor="middle" font-weight="600" font-size="10">Apps</text><path d="M76,58 L96,36" fill="none" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#s4g)"/><path d="M76,72 L96,96" fill="none" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#s4g)"/><path d="M240,30 L322,56" fill="none" stroke="#1a7f37" stroke-width="2.2" marker-end="url(#s4p)"/><text x="283" y="34" text-anchor="middle" font-size="8.5" fill="#1a7f37" font-weight="600">aviso en vivo</text><rect x="222" y="84" width="92" height="36" rx="8" fill="#e8f1fc" stroke="#0078d4" stroke-width="1"/><text x="268.0" y="100.0" text-anchor="middle" font-weight="600" font-size="9.5">Front Door</text><text x="268.0" y="113.0" text-anchor="middle" font-size="7.5" fill="#666">Standard</text><path d="M210,102 L218,102" fill="none" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#s4g)"/><path d="M314,98 L322,78" fill="none" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#s4g)"/></svg>
+    <p class="small">H1 con Azure Front Door Standard delante del Blob: caché en el borde y dominio propio.</p>
+    <ul class="pro"><li>Primera descarga más rápida y menos tráfico al origen.</li><li>WAF con reglas personalizadas.</li></ul>
+    <ul class="con"><li>US$ 35 al mes de base, más transferencia.</li><li>Standard no tiene Private Link: el Blob debe ser alcanzable desde Internet.</li></ul>
+    <p class="small"><b>Elegir si</b> H1 crece en usuarios pero Seguridad no exige almacén privado de red.</p>
+  </div></div><div class="two"><div class="box sc">
+    <h3>H3 · Ideal corporativo: Front Door Premium <span class="tag">diseñado</span><span class="cost-tag">US$ 430–500/mes</span></h3>
+    <svg viewBox="0 0 400 130" width="100%" role="img" aria-label="Diagrama del escenario"><defs><marker id="s5g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#9a9a9a"/></marker><marker id="s5p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1a7f37"/></marker><marker id="s5a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0078d4"/></marker><marker id="s5o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#e8710a"/></marker></defs><rect x="6" y="48" width="70" height="34" rx="8" fill="#fff" stroke="#cfcfcf" stroke-width="1"/><text x="41.0" y="69.0" text-anchor="middle" font-weight="600" font-size="10">Backend</text><rect x="100" y="8" width="140" height="44" rx="8" fill="#fdeee6" stroke="#e8710a" stroke-width="1"/><text x="170.0" y="28.0" text-anchor="middle" font-weight="600" font-size="10">Firestore</text><text x="170.0" y="41.0" text-anchor="middle" font-size="8" fill="#666">catálogo + aviso</text><rect x="100" y="80" width="110" height="44" rx="8" fill="#e8f1fc" stroke="#0078d4" stroke-width="1"/><text x="155.0" y="100.0" text-anchor="middle" font-weight="600" font-size="10">Azure Blob</text><text x="155.0" y="113.0" text-anchor="middle" font-size="8" fill="#666">sin acceso público</text><rect x="326" y="46" width="68" height="38" rx="8" fill="#fff" stroke="#cfcfcf" stroke-width="1"/><text x="360.0" y="69.0" text-anchor="middle" font-weight="600" font-size="10">Apps</text><path d="M76,58 L96,36" fill="none" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#s5g)"/><path d="M76,72 L96,96" fill="none" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#s5g)"/><path d="M240,30 L322,56" fill="none" stroke="#1a7f37" stroke-width="2.2" marker-end="url(#s5p)"/><text x="283" y="34" text-anchor="middle" font-size="8.5" fill="#1a7f37" font-weight="600">aviso en vivo</text><rect x="222" y="84" width="92" height="36" rx="8" fill="#e8f1fc" stroke="#0078d4" stroke-width="1"/><text x="268.0" y="100.0" text-anchor="middle" font-weight="600" font-size="9.5">Front Door</text><text x="268.0" y="113.0" text-anchor="middle" font-size="7.5" fill="#666">Premium · WAF</text><path d="M210,102 L218,102" fill="none" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#s5g)"/><path d="M314,98 L322,78" fill="none" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#s5g)"/></svg>
+    <p class="small">H1 con Front Door Premium: el Blob no es alcanzable desde Internet y solo Front Door lo lee por Private Link. WAF administrado, bots y límites de solicitudes en el borde.</p>
+    <ul class="pro"><li>El almacén nunca se expone; URL estable y cacheable en el borde.</li><li>Protección contra bots y abuso antes del origen.</li><li>Base para una plataforma corporativa de imágenes y assets.</li></ul>
+    <ul class="con"><li>~US$ 330 al mes de base: más que todo lo demás junto a esta escala.</li><li>Aprobar el private endpoint y operar el WAF.</li></ul>
+    <p class="small"><b>Elegir si</b> hay escala (~10.000 concurrentes), exigencia de Seguridad o una plataforma de assets. <b>Es el destino corporativo.</b></p>
+  </div><div class="box sc">
+    <h3>B · Opción B del documento original <span class="tag">diseñado</span><span class="cost-tag">US$ 400–450/mes</span></h3>
+    <svg viewBox="0 0 400 130" width="100%" role="img" aria-label="Diagrama del escenario"><defs><marker id="s6g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#9a9a9a"/></marker><marker id="s6p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1a7f37"/></marker><marker id="s6a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0078d4"/></marker><marker id="s6o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#e8710a"/></marker></defs><rect x="6" y="48" width="70" height="34" rx="8" fill="#fff" stroke="#cfcfcf" stroke-width="1"/><text x="41.0" y="69.0" text-anchor="middle" font-weight="600" font-size="10">Backend</text><rect x="100" y="8" width="140" height="44" rx="8" fill="#fdeee6" stroke="#e8710a" stroke-width="1"/><text x="170.0" y="28.0" text-anchor="middle" font-weight="600" font-size="10">Remote Config</text><text x="170.0" y="41.0" text-anchor="middle" font-size="8" fill="#666">señal de versión</text><rect x="100" y="80" width="110" height="44" rx="8" fill="#e8f1fc" stroke="#0078d4" stroke-width="1"/><text x="155.0" y="100.0" text-anchor="middle" font-weight="600" font-size="10">Azure Blob</text><text x="155.0" y="113.0" text-anchor="middle" font-size="8" fill="#666">imágenes + catalog.json</text><rect x="326" y="46" width="68" height="38" rx="8" fill="#fff" stroke="#cfcfcf" stroke-width="1"/><text x="360.0" y="69.0" text-anchor="middle" font-weight="600" font-size="10">Apps</text><path d="M76,58 L96,36" fill="none" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#s6g)"/><path d="M76,72 L96,96" fill="none" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#s6g)"/><path d="M240,30 L322,56" fill="none" stroke="#1a7f37" stroke-width="2.2" marker-end="url(#s6p)"/><text x="283" y="34" text-anchor="middle" font-size="8.5" fill="#1a7f37" font-weight="600">señal</text><rect x="222" y="84" width="92" height="36" rx="8" fill="#e8f1fc" stroke="#0078d4" stroke-width="1"/><text x="268.0" y="100.0" text-anchor="middle" font-weight="600" font-size="9.5">Front Door</text><text x="268.0" y="113.0" text-anchor="middle" font-size="7.5" fill="#666">Premium</text><path d="M210,102 L218,102" fill="none" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#s6g)"/><path d="M314,98 L322,78" fill="none" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#s6g)"/></svg>
+    <p class="small">Como H3, pero el catálogo es un <code>catalog.json</code> en el Blob y el aviso es Remote Config. Firebase solo lleva un número.</p>
+    <ul class="pro"><li>Imágenes y catálogo en Azure.</li><li>Remote Config sin costo.</li></ul>
+    <ul class="con"><li>Mismo costo base de Front Door Premium.</li><li>Cada cambio baja el catálogo completo; sin caché sin conexión incluido.</li><li>Sin auditoría integrada.</li></ul>
+    <p class="small"><b>Elegir si</b> se quiere minimizar los datos en Google Cloud y se acepta construir caché y auditoría.</p>
+  </div></div><div class="two"><div class="box sc">
+    <h3>C · Todo Azure <span class="tag">no evaluado</span><span class="cost-tag">US$ 200–550/mes</span></h3>
+    <svg viewBox="0 0 400 130" width="100%" role="img" aria-label="Diagrama del escenario"><defs><marker id="s7g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#9a9a9a"/></marker><marker id="s7p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1a7f37"/></marker><marker id="s7a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0078d4"/></marker><marker id="s7o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#e8710a"/></marker></defs><rect x="6" y="48" width="70" height="34" rx="8" fill="#fff" stroke="#cfcfcf" stroke-width="1"/><text x="41.0" y="69.0" text-anchor="middle" font-weight="600" font-size="10">Backend</text><rect x="100" y="8" width="140" height="44" rx="8" fill="#e8f1fc" stroke="#0078d4" stroke-width="1"/><text x="170.0" y="28.0" text-anchor="middle" font-weight="600" font-size="10">Web PubSub</text><text x="170.0" y="41.0" text-anchor="middle" font-size="8" fill="#666">aviso por WebSocket</text><rect x="100" y="80" width="140" height="44" rx="8" fill="#e8f1fc" stroke="#0078d4" stroke-width="1"/><text x="170.0" y="100.0" text-anchor="middle" font-weight="600" font-size="10">Azure Blob</text><text x="170.0" y="113.0" text-anchor="middle" font-size="8" fill="#666">+ Front Door</text><rect x="326" y="46" width="68" height="38" rx="8" fill="#fff" stroke="#cfcfcf" stroke-width="1"/><text x="360.0" y="69.0" text-anchor="middle" font-weight="600" font-size="10">Apps</text><path d="M76,58 L96,36" fill="none" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#s7g)"/><path d="M76,72 L96,96" fill="none" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#s7g)"/><path d="M240,30 L322,56" fill="none" stroke="#1a7f37" stroke-width="2.2" marker-end="url(#s7p)"/><text x="283" y="34" text-anchor="middle" font-size="8.5" fill="#1a7f37" font-weight="600">aviso propio</text><path d="M240,100 L322,76" fill="none" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#s7g)"/><text x="290" y="104" text-anchor="middle" font-size="8.5" fill="#666" font-weight="400">imágenes</text></svg>
+    <p class="small">Sin Firebase: Azure Web PubSub reemplaza el aviso en vivo y el catálogo vive en Azure.</p>
+    <ul class="pro"><li>Un solo proveedor.</li><li>WebSocket estándar en web y móvil.</li></ul>
+    <ul class="con"><li>Hay que construir reconexión, puesta al día y caché sin conexión.</li><li>El backend entra en el camino de lectura (token de conexión por usuario).</li><li>Costo crece por cada 1.000 conexiones; sin equivalente a App Check.</li></ul>
+    <p class="small"><b>Elegir si</b> la política prohíbe cualquier servicio de Google. Requiere una PoC nueva.</p>
+  </div><div class="box sc">
+    <h3>D · Sin aviso en vivo <span class="tag">trivial</span><span class="cost-tag">US$ 75–130/mes</span></h3>
+    <svg viewBox="0 0 400 130" width="100%" role="img" aria-label="Diagrama del escenario"><defs><marker id="s8g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#9a9a9a"/></marker><marker id="s8p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1a7f37"/></marker><marker id="s8a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0078d4"/></marker><marker id="s8o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#e8710a"/></marker></defs><rect x="6" y="48" width="70" height="34" rx="8" fill="#fff" stroke="#cfcfcf" stroke-width="1"/><text x="41.0" y="69.0" text-anchor="middle" font-weight="600" font-size="10">Backend</text><rect x="100" y="8" width="140" height="44" rx="8" fill="#fff" stroke="#cfcfcf" stroke-width="1"/><text x="170.0" y="28.0" text-anchor="middle" font-weight="600" font-size="10">catalog.json</text><text x="170.0" y="41.0" text-anchor="middle" font-size="8" fill="#666">con ETag</text><rect x="100" y="80" width="140" height="44" rx="8" fill="#fff" stroke="#cfcfcf" stroke-width="1"/><text x="170.0" y="100.0" text-anchor="middle" font-weight="600" font-size="10">Almacén</text><text x="170.0" y="113.0" text-anchor="middle" font-size="8" fill="#666">cualquiera</text><rect x="326" y="46" width="68" height="38" rx="8" fill="#fff" stroke="#cfcfcf" stroke-width="1"/><text x="360.0" y="69.0" text-anchor="middle" font-weight="600" font-size="10">Apps</text><path d="M76,58 L96,36" fill="none" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#s8g)"/><path d="M76,72 L96,96" fill="none" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#s8g)"/><path d="M322,56 L240,30" fill="none" stroke="#9a9a9a" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#s8g)"/><text x="283" y="34" text-anchor="middle" font-size="8.5" fill="#666" font-weight="400">consulta al abrir</text><path d="M240,100 L322,76" fill="none" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#s8g)"/><text x="290" y="104" text-anchor="middle" font-size="8.5" fill="#666" font-weight="400">imágenes</text></svg>
+    <p class="small">La app pide el catálogo al abrirse. No hay conexión abierta.</p>
+    <ul class="pro"><li>Lo más simple, con cualquier proveedor.</li></ul>
+    <ul class="con"><li>No cumple el requisito: con la app abierta no se ve el cambio.</li><li>Un retiro urgente no se refleja hasta reabrir.</li><li>Compensarlo con polling cuesta batería, datos y ~US$ 310 al mes.</li></ul>
     <p class="small"><b>Elegir si</b> el negocio acepta ver los cambios en la próxima apertura.</p>
-  </div>
-  <div class="box sc">
-    <h3>Complementos para cualquier escenario</h3>
-    <ul>
-      <li><b>CDN:</b> Cloud CDN para A1 y A2; Front Door para H1. Conviene desde ~10.000 concurrentes.</li>
-      <li><b>Firebase Cloud Messaging:</b> avisa con la app cerrada o en segundo plano, sin costo. Pide permiso de notificaciones y la entrega no está garantizada; para fotos no hace falta.</li>
-      <li><b>Catálogo en un documento</b> (A1, H1): Firestore baja de ~US$ 51 a ~US$ 3 al mes.</li>
-      <li><b>App Check exigido:</b> protege Firestore (A1, H1) y Cloud Storage (A1, A2); en web conviene un token largo para controlar el costo.</li>
-    </ul>
-  </div>
-</div>
+  </div></div>
 
-<div class="two">
-  <div class="box">
-    <h3>Ventajas comunes del diseño con aviso en vivo (A1, A2, H1, H2, B)</h3>
-    <ul class="pro">
-      <li>Cambios visibles en ~100 ms sin polling: menos batería, datos y servidores.</li>
-      <li>El backend solo recibe publicaciones: leer no lo carga, sin importar cuántos usuarios haya.</li>
-      <li>Cada versión se descarga una sola vez por dispositivo gracias al nombre inmutable y al caché de un año.</li>
-      <li>Retirar un producto es un cambio de estado: nada se borra y todo es reversible.</li>
-      <li>Trazabilidad completa: quién publicó, qué y cuándo, con el usuario real de Entra ID.</li>
-      <li>El mismo catálogo y las mismas URLs para web, Flutter, iOS y Android.</li>
-      <li>Cambiar de almacenamiento (Firebase o Azure) no requiere tocar las apps.</li>
-    </ul>
-  </div>
-  <div class="box">
-    <h3>Desventajas y límites</h3>
-    <ul class="con">
-      <li>Con la app cerrada o en segundo plano no hay aviso; se pone al día al abrir. Avisar en segundo plano requiere un servicio de mensajería adicional.</li>
-      <li>Las imágenes y el catálogo son legibles por quien tenga la URL (aceptable para arte de marketing; a confirmar con Seguridad).</li>
-      <li>Dependencia de Firebase para el aviso en vivo, incluso en el híbrido.</li>
-      <li>App Check en web puede ser costoso si no se ajusta.</li>
-      <li>Sin CDN, la primera descarga de cada dispositivo sale del almacenamiento: costo de transferencia a gran escala.</li>
-      <li>Requiere aprobaciones: plan Blaze (Finanzas o Compras) y, en B, el private endpoint.</li>
-    </ul>
-  </div>
-</div>
+<h2 class="pb">Escenario ideal: Front Door Premium, y por qué se descarta por ahora</h2>
+<p>El escenario ideal pone <b>Azure Front Door Premium</b> delante de las imágenes. El almacenamiento queda privado y <b>solo Front Door lo lee</b>, por Private Link. En Front Door se definen reglas para <b>limitar por origen o por cabecera</b>, <b>frenar bots</b> y <b>limitar la cantidad de solicitudes</b>. Mantiene la caché y la CDN, pero <b>cuesta más</b>.</p>
+<div class="figure"><div class="ttl">H3 · Front Door Premium con WAF y Private Link sobre Azure Blob</div><svg viewBox="0 0 720 240" width="100%" role="img" aria-label="Escenario ideal con Front Door Premium"><defs><marker id="idg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#9a9a9a"/></marker><marker id="idp" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1a7f37"/></marker><marker id="ida" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0078d4"/></marker><marker id="ido" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#e8710a"/></marker></defs><rect x="10" y="70" width="110" height="60" rx="8" fill="#fff" stroke="#cfcfcf" stroke-width="1"/><text x="65.0" y="98.0" text-anchor="middle" font-weight="600" font-size="11">Apps</text><text x="65.0" y="111.0" text-anchor="middle" font-size="9" fill="#666">web, iOS, Android</text><rect x="160" y="52" width="170" height="96" rx="8" fill="#e8f1fc" stroke="#0078d4" stroke-width="1.6"/><text x="245.0" y="86.0" text-anchor="middle" font-weight="600" font-size="10.5">Azure Front Door Premium</text><text x="245.0" y="99.0" text-anchor="middle" font-size="8.5" fill="#666">dominio del banco · caché en el borde</text><text x="245.0" y="111.0" text-anchor="middle" font-size="8.5" fill="#666">WAF: OWASP, bots, límites</text><text x="245.0" y="123.0" text-anchor="middle" font-size="8.5" fill="#666">reglas por origen y cabecera</text><rect x="370" y="10" width="340" height="180" rx="10" fill="none" stroke="#0078d4" stroke-dasharray="6 4" stroke-width="1.2"/><text x="382" y="26" font-size="9.5" font-weight="600" fill="#0078d4">Red privada de Azure</text><rect x="390" y="40" width="140" height="56" rx="8" fill="#fff" stroke="#cfcfcf" stroke-width="1"/><text x="460.0" y="60.0" text-anchor="middle" font-weight="600" font-size="11">Private Link</text><text x="460.0" y="73.0" text-anchor="middle" font-size="9" fill="#666">private endpoint</text><text x="460.0" y="85.0" text-anchor="middle" font-size="9" fill="#666">aprobado en la cuenta</text><rect x="555" y="40" width="140" height="56" rx="8" fill="#fff" stroke="#cfcfcf" stroke-width="1"/><text x="625.0" y="60.0" text-anchor="middle" font-weight="600" font-size="11">Azure Blob Storage</text><text x="625.0" y="73.0" text-anchor="middle" font-size="9" fill="#666">sin acceso público</text><text x="625.0" y="85.0" text-anchor="middle" font-size="9" fill="#666">de red</text><rect x="390" y="120" width="305" height="56" rx="8" fill="#fff" stroke="#cfcfcf" stroke-width="1"/><text x="542.5" y="146.0" text-anchor="middle" font-weight="600" font-size="10.5">Backend Canales (Container Apps)</text><text x="542.5" y="159.0" text-anchor="middle" font-size="8.5" fill="#666">publica; ya no firma URL para leer</text><path d="M120,100 L156,100" fill="none" stroke="#0078d4" stroke-width="2" marker-end="url(#ida)"/><path d="M330,80 L386,68" fill="none" stroke="#0078d4" stroke-width="2" marker-end="url(#ida)"/><path d="M530,68 L551,68" fill="none" stroke="#0078d4" stroke-width="2" marker-end="url(#ida)"/><path d="M620,120 L620,100" fill="none" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#idg)"/><text x="626" y="113" text-anchor="start" font-size="8.5" fill="#666" font-weight="400">escribe</text><rect x="160" y="168" width="170" height="40" rx="8" fill="#fdeee6" stroke="#e8710a" stroke-width="1"/><text x="245.0" y="186.0" text-anchor="middle" font-weight="600" font-size="10.5">Firestore</text><text x="245.0" y="199.0" text-anchor="middle" font-size="8.5" fill="#666">catálogo + aviso en vivo</text><path d="M160,188 L65,188 L65,134" fill="none" stroke="#1a7f37" stroke-width="2.2" marker-end="url(#idp)"/><text x="70" y="202" text-anchor="start" font-size="8.5" fill="#1a7f37" font-weight="600">aviso (sin cambios)</text><text x="10" y="232" text-anchor="start" font-size="9" fill="#666" font-weight="400">Desde Internet nadie llega al Blob: ni con URL ni con SAS. La URL de las imágenes es estable y cacheable en el borde.</text></svg></div>
 
-<h2 class="pb">Caso de uso: Cloud Storage para Firebase</h2>
-<p>Cloud Storage para Firebase es un bucket de Google Cloud Storage con las herramientas de Firebase encima: SDK para las apps, reglas de seguridad por ruta y App Check. Guarda las imágenes en A1 y A2, y es el almacenamiento que quedó activo al cierre de la PoC.</p>
-
-<h3>Cómo se usó en la PoC</h3>
+<h3>Por qué se descarta en esta etapa</h3>
 <table>
-  <tr><th style="width:18%">Aspecto</th><th>Qué se hizo y qué resultó</th></tr>
-  <tr><td>Bucket</td><td><code>poc-tarjetas-naty.firebasestorage.app</code> en <code>us-central1</code>, una de las regiones con descarga sin costo. Activarlo exigió el plan Blaze. En <code>us-east1</code> la consola dio un error al crearlo.</td></tr>
-  <tr><td>Escritura</td><td>Solo el backend, con la cuenta de servicio. Cada imagen se guarda como <code>cards/&lt;producto&gt;/vN-&lt;huella&gt;.webp</code> con la condición «solo si no existe»: nunca se sobrescribe.</td></tr>
-  <tr><td>Lectura</td><td><code>storage.rules</code> permite leer <code>cards/</code> y niega toda escritura desde los clientes. <code>check:rules</code>: 8 de 8 verificaciones, incluidos subir desde un cliente y escribir fuera de <code>cards/</code>.</td></tr>
-  <tr><td>Caché</td><td><code>Cache-Control: public, max-age=31536000, immutable</code>: cada dispositivo descarga cada versión una sola vez.</td></tr>
-  <tr><td>CORS</td><td>Solo GET y HEAD, con <code>npm run setup:cors</code>. Lo necesita Flutter en web; las apps nativas no.</td></tr>
-  <tr><td>Migración</td><td>Las 3 tarjetas pasaron de Azure Blob a Firebase con <code>npm run migrate:images</code>. Las apps recibieron las URLs nuevas en vivo, sin cambios de código.</td></tr>
-  <tr><td>Rendimiento</td><td>Publicación completa en ~1,5 s, frente a 2,5–2,9 s con Azure Blob en las mismas pruebas.</td></tr>
+  <tr><th style="width:26%">Motivo</th><th>Detalle</th></tr>
+  <tr><td>Alcance de la PoC</td><td>La prueba parte de <b>unas cuantas imágenes aisladas</b> (3 tarjetas, ~20–40 KB cada una). Front Door aporta en volumen y en exposición pública masiva, que todavía no existen.</td></tr>
+  <tr><td>Costo fijo</td><td>~US$ 330 al mes de base, más tráfico y solicitudes: tres a cuatro veces el costo de todo H1 a 1.000 concurrentes.</td></tr>
+  <tr><td>La privacidad ya está resuelta</td><td>Las URL firmadas con App Check dejan el almacén privado sin costo base. Front Door suma aislamiento de red y WAF, no privacidad básica.</td></tr>
+  <tr><td>Esfuerzo de aprobación</td><td>Private endpoint aprobado en la cuenta, políticas de WAF y operación: conviene hacerlo una vez, para la plataforma completa de assets.</td></tr>
+  <tr><td>Sin retrabajo</td><td>El paso a H3 solo cambia <code>IMAGE_PUBLIC_BASE_URL</code> y la red del almacén. Las apps, el catálogo y el aviso no cambian.</td></tr>
 </table>
 
-<h3>Cuatro formas de servir las imágenes</h3>
-<table>
-  <tr><th style="width:20%">Modo</th><th style="width:24%">Cómo funciona</th><th style="width:26%">Pros</th><th>Contras</th></tr>
-  <tr><td><b>1 · URL pública por reglas</b> (el de la PoC)</td><td>La regla permite leer <code>cards/</code>; la app usa la URL guardada en el catálogo.</td><td>Simple. Aprovecha el caché del navegador y de la app. Funciona igual en web, Flutter y nativo.</td><td>Quien tenga la URL ve la imagen (por eso los nombres no adivinables). App Check no protege esa descarga.</td></tr>
-  <tr><td><b>2 · SDK con App Check exigido</b></td><td>La app descarga con el SDK de Storage, que adjunta el token de App Check.</td><td>Solo la app oficial lee las imágenes.</td><td>Más código y sin el caché HTTP simple. En web suma verificaciones de reCAPTCHA. Al exigirlo, las descargas por URL simple dejarían de funcionar (a validar).</td></tr>
-  <tr><td><b>3 · Con Cloud CDN</b></td><td>Un balanceador de Google Cloud usa el bucket como origen y cachea en el borde.</td><td>Primera descarga más rápida y transferencia más barata a gran escala.</td><td>Costo base del balanceador. Se configura en Google Cloud, fuera de la consola de Firebase.</td></tr>
-  <tr><td><b>4 · URLs firmadas</b></td><td>El backend genera una URL temporal por imagen.</td><td>Bucket privado sin necesidad de CDN.</td><td>El backend entra en el camino de lectura y las URLs vencen, lo que rompe el caché largo.</td></tr>
-</table>
+<div class="callout az"><b>Aspecto corporativo: moverse a Azure Front Door.</b> La institución usa <b>Azure como nube principal</b>: identidad (Entra ID), gobierno, contratos y operación ya están ahí. Por eso el destino es H3 sobre Azure Blob, y el paso intermedio recomendado es H1. Cuando el alcance crezca de unas cuantas imágenes a una plataforma de imágenes y assets, o Seguridad lo exija, se activa Front Door Premium.</div>
 
-<h3>Costos de Cloud Storage para Firebase</h3>
-<p>Con el plan Blaze se mantiene la cuota sin costo: 5 GB almacenados y 1 GB de descarga al día en <code>us-central1</code>, <code>us-east1</code> y <code>us-west1</code>. Después se paga del orden de US$ 0,02–0,026 por GB almacenado al mes y ~US$ 0,12 por GB descargado. El catálogo de tarjetas, incluso con todas sus versiones, ocupa menos de 1 GB: <b>el almacenamiento no cuesta nada; lo que se paga es la descarga</b>.</p>
-<table>
-  <tr><th>Usuarios concurrentes</th><th class="num">Descarga al mes</th><th class="num">Sin CDN (US$ / mes)</th><th>Recomendación</th></tr>
-  <tr><td>1.000</td><td class="num">~480 GB</td><td class="num">~55</td><td>Modo 1, sin CDN</td></tr>
-  <tr><td>10.000</td><td class="num">~4,8 TB</td><td class="num">~575</td><td>Evaluar Cloud CDN</td></tr>
-  <tr><td>100.000</td><td class="num">~48 TB</td><td class="num">~4.000–5.800</td><td>Cloud CDN</td></tr>
-</table>
+<div class="callout goog"><b>El mismo escenario se puede replicar en Google Cloud</b> con un balanceador de aplicaciones externo, <b>Cloud CDN</b> y <b>Cloud Armor</b> (WAF, bots y límites) delante de un bucket privado; el balanceador cuesta ~US$ 18 al mes de base. También se podría poner Front Door delante de Google Cloud, aunque Private Link no llega a Google y el aislamiento dependería de una regla de cabecera en Cloud Armor. Se descarta como destino porque la institución opera sobre Azure.</div>
 
-<div class="two">
-  <div class="box">
-    <h3>Ventajas</h3>
-    <ul class="pro">
-      <li>Mismo SDK, consola y facturación que el resto de Firebase.</li>
-      <li>Reglas por ruta, probadas en la PoC, y App Check si se exige.</li>
-      <li>Escritura condicional (nunca sobrescribe) y caché inmutable.</li>
-      <li>La cuota sin costo cubre el almacenamiento de producción.</li>
-      <li>Cambiar desde o hacia Azure no toca las apps.</li>
-      <li>Sirve para otros archivos de campaña (video, audio, PDF) con las mismas reglas.</li>
-    </ul>
-  </div>
-  <div class="box">
-    <h3>Desventajas</h3>
-    <ul class="con">
-      <li>Exige el plan Blaze y la aprobación de Finanzas.</li>
-      <li>Los archivos quedan en Google Cloud.</li>
-      <li>Sin CDN por defecto: a gran escala la transferencia es el costo principal.</li>
-      <li>Lectura pública por URL, salvo con los modos 2 o 4.</li>
-      <li>La cuota sin costo depende de la región.</li>
-      <li>CORS y CDN se configuran fuera de la consola de Firebase.</li>
-    </ul>
-  </div>
-</div>
-
-<div class="callout"><b>Uso recomendado.</b> Para arte de marketing: modo 1 con nombres no adivinables, como en la PoC. Agregar Cloud CDN desde ~10.000 concurrentes. Pasar al modo 2 solo si Seguridad exige que únicamente la app oficial pueda ver las imágenes.</div>
+<div class="figure"><div class="ttl">Hoja de ruta</div><svg viewBox="0 0 720 140" width="100%" role="img" aria-label="Hoja de ruta"><defs><marker id="rmg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#9a9a9a"/></marker><marker id="rmp" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1a7f37"/></marker><marker id="rma" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0078d4"/></marker><marker id="rmo" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#e8710a"/></marker></defs><rect x="10" y="10" width="220" height="104" rx="8" fill="#fff" stroke="#cfcfcf" stroke-width="1"/><text x="120.0" y="42.0" text-anchor="middle" font-weight="600" font-size="11">Fase 1 · PoC (hoy)</text><text x="120.0" y="55.0" text-anchor="middle" font-size="9" fill="#666">Unas cuantas imágenes aisladas</text><text x="120.0" y="67.0" text-anchor="middle" font-size="9" fill="#666">A1 y H1 probados de punta a punta</text><text x="120.0" y="79.0" text-anchor="middle" font-size="9" fill="#666">almacén privado + URL firmadas</text><text x="120.0" y="91.0" text-anchor="middle" font-size="9" fill="#666">~US$ 5–15 al mes</text><rect x="250" y="10" width="220" height="104" rx="8" fill="#e8f1fc" stroke="#0078d4" stroke-width="1.4"/><text x="360.0" y="42.0" text-anchor="middle" font-weight="600" font-size="11">Fase 2 · Producción inicial</text><text x="360.0" y="55.0" text-anchor="middle" font-size="9" fill="#666">H1: Azure Blob + Firestore</text><text x="360.0" y="67.0" text-anchor="middle" font-size="9" fill="#666">disparador: &gt; 5 GB o política</text><text x="360.0" y="79.0" text-anchor="middle" font-size="9" fill="#666">de nube principal</text><text x="360.0" y="91.0" text-anchor="middle" font-size="9" fill="#666">US$ 75–135 al mes*</text><path d="M230,62 L246,62" fill="none" stroke="#0078d4" stroke-width="2" marker-end="url(#rma)"/><rect x="490" y="10" width="220" height="104" rx="8" fill="#e8f1fc" stroke="#0078d4" stroke-width="1.4"/><text x="600.0" y="42.0" text-anchor="middle" font-weight="600" font-size="11">Fase 3 · Objetivo corporativo</text><text x="600.0" y="55.0" text-anchor="middle" font-size="9" fill="#666">H3: Front Door Premium + WAF</text><text x="600.0" y="67.0" text-anchor="middle" font-size="9" fill="#666">+ Private Link sobre el Blob</text><text x="600.0" y="79.0" text-anchor="middle" font-size="9" fill="#666">plataforma de imágenes y assets</text><text x="600.0" y="91.0" text-anchor="middle" font-size="9" fill="#666">US$ 430–500 al mes*</text><path d="M470,62 L486,62" fill="none" stroke="#0078d4" stroke-width="2" marker-end="url(#rma)"/><text x="10" y="132" text-anchor="start" font-size="9" fill="#666" font-weight="400">Las apps no cambian entre fases: solo cambian dónde se guardan las imágenes (IMAGE_STORE) y por dónde se sirven (IMAGE_PUBLIC_BASE_URL).</text></svg><p class="caption" style="margin-bottom:0">* 1.000 usuarios concurrentes, app móvil. Fase 1 incluye Container Apps con escala a cero, Container Registry Basic y Log Analytics.</p></div>
 
 <h2 class="pb">Costos</h2>
 <h3>Supuestos</h3>
-<p>Estos números son <b>estimaciones</b> para dimensionar, no una cotización. Se recalculan con los datos reales, que el documento original lista como pendientes: cantidad de productos y usuarios activos por canal.</p>
+<p>Son <b>estimaciones</b> para dimensionar. Se recalculan con los datos reales: cantidad de productos y usuarios activos por canal.</p>
 <table>
   <tr><th style="width:40%">Supuesto</th><th>Valor usado</th></tr>
   <tr><td>Usuarios con la app abierta al mismo tiempo</td><td>1.000, durante unas 12 horas al día</td></tr>
-  <tr><td>Duración media de una sesión</td><td>5 minutos: ~144.000 aperturas al día, ~4,3 millones al mes</td></tr>
-  <tr><td>Productos en el catálogo y peso de imagen</td><td>20 tarjetas, ~40 KB cada una (WebP)</td></tr>
-  <tr><td>Dispositivos nuevos o con caché vacío</td><td>~20.000 al día (cada uno descarga ~0,8 MB una vez)</td></tr>
-  <tr><td>Cambios de foto</td><td>Pocos: alrededor de uno por semana</td></tr>
-  <tr><td>Precios de referencia (dic 2026)</td><td>Firestore US$ 0,03–0,06 por 100.000 lecturas, con 50.000 lecturas al día sin costo. Cloud Storage: 1 GB al día de descarga sin costo y luego ~US$ 0,12 por GB. reCAPTCHA: 10.000 verificaciones al mes sin costo, luego US$ 8 hasta 100.000 y US$ 1 por cada 1.000 adicionales.</td></tr>
+  <tr><td>Duración media de una sesión</td><td>5 minutos: ~4,3 millones de aperturas al mes</td></tr>
+  <tr><td>Productos y peso de imagen</td><td>20 tarjetas, ~40 KB cada una (WebP)</td></tr>
+  <tr><td>Dispositivos nuevos o con caché vacía</td><td>~20.000 al día (cada uno descarga ~0,8 MB una vez)</td></tr>
+  <tr><td>Cambios de foto</td><td>Alrededor de uno por semana</td></tr>
+  <tr><td>Precios de referencia (dic 2026)</td><td>Firestore US$ 0,03–0,06 por 100.000 lecturas (50.000 al día sin costo). Cloud Storage: 5 GB y 1 GB de descarga al día sin costo, luego ~US$ 0,026 por GB al mes y ~US$ 0,12 por GB descargado. Azure Blob (Hot, LRS) ~US$ 0,02 por GB al mes; 100 GB de salida al mes sin costo, luego ~US$ 0,087 por GB. Container Apps: 2 millones de solicitudes y 180.000 vCPU·s al mes sin costo.</td></tr>
 </table>
 
-<h3>Costo mensual por componente con 1.000 usuarios concurrentes (escenario A1)</h3>
+<h3>Costo mensual por componente con 1.000 concurrentes</h3>
 <table>
-  <tr><th style="width:26%">Componente</th><th>Qué se cobra</th><th class="num" style="width:18%">US$ / mes</th></tr>
-  <tr><td>Firestore (catálogo)</td><td>Cada apertura lee los 20 documentos; los avisos en vivo cuestan 1 lectura por usuario conectado y por cambio.</td><td class="num">25–51</td></tr>
-  <tr><td>Cloud Storage (imágenes)</td><td>Primera descarga de dispositivos nuevos (~480 GB al mes) y almacenamiento (insignificante). Cada foto nueva: ~US$ 0,50.</td><td class="num">~55</td></tr>
-  <tr><td>Remote Config</td><td>Sin costo, incluidas las conexiones en tiempo real.</td><td class="num">0</td></tr>
-  <tr><td>App Check en móvil</td><td>App Attest (iOS) y Play Integrity (Android): sin costo.</td><td class="num">0</td></tr>
-  <tr><td>Backend (Azure App Service o similar)</td><td>Instancia pequeña: solo recibe publicaciones.</td><td class="num">15–50</td></tr>
-  <tr><td><b>Total app móvil</b></td><td></td><td class="num"><b>~100–160</b></td></tr>
-  <tr style="background:var(--bad-soft)"><td>App Check en web con reCAPTCHA (token de 1 hora)</td><td>Una verificación por visita web: ~4,3 millones al mes.</td><td class="num"><b>~4.200</b></td></tr>
+  <tr><th style="width:26%">Componente</th><th>Qué se cobra</th><th class="num" style="width:13%">A1</th><th class="num" style="width:13%">H1</th><th class="num" style="width:13%">H3</th></tr>
+  <tr><td>Firestore (catálogo y aviso)</td><td>Lectura del catálogo por apertura; 1 lectura por usuario conectado y por cambio.</td><td class="num">25–51</td><td class="num">25–51</td><td class="num">25–51</td></tr>
+  <tr><td>Imágenes: almacenamiento</td><td>Menos de 1 GB con todas las versiones.</td><td class="num">0</td><td class="num">&lt; 1</td><td class="num">&lt; 1</td></tr>
+  <tr><td>Imágenes: transferencia</td><td>Primera descarga de dispositivos nuevos (~480 GB al mes).</td><td class="num">~55</td><td class="num">~35</td><td class="num">~40</td></tr>
+  <tr><td>Backend (Container Apps)</td><td>Publicaciones y URL firmadas (una por imagen nueva y dispositivo).</td><td class="num">15–50</td><td class="num">15–50</td><td class="num">15–50</td></tr>
+  <tr><td>Front Door Premium</td><td>Base mensual, más solicitudes.</td><td class="num">—</td><td class="num">—</td><td class="num">~345</td></tr>
+  <tr><td>Remote Config, App Check móvil</td><td>Sin costo.</td><td class="num">0</td><td class="num">0</td><td class="num">0</td></tr>
+  <tr><td><b>Total</b></td><td></td><td class="num"><b>~100–160</b></td><td class="num"><b>~75–135</b></td><td class="num"><b>~430–500</b></td></tr>
 </table>
 
-<div class="figure">
-  <div class="ttl">Lecturas de Firestore al mes con 1.000 concurrentes: polling frente a aviso en vivo (US$ / mes, tarifa alta)</div>
-  <svg viewBox="0 0 720 150" width="100%" role="img" aria-label="Costo mensual en lecturas de Firestore">
-    <g font-size="10" fill="#191919">
-      <text x="0" y="30">Polling cada 60 s</text>
-      <text x="0" y="45" font-size="8.5" fill="#666">pregunta aunque no haya cambios</text>
-      <text x="0" y="80">Aviso en vivo, como está hoy</text>
-      <text x="0" y="95" font-size="8.5" fill="#666">20 documentos por apertura</text>
-      <text x="0" y="130">Aviso en vivo, optimizado</text>
-      <text x="0" y="145" font-size="8.5" fill="#666">catálogo en un solo documento</text>
-    </g>
-    <line x1="200" y1="10" x2="200" y2="150" stroke="#cfcfcf"/>
-    <rect x="200" y="20" width="420" height="22" rx="4" fill="#f47230"/>
-    <text x="628" y="36" font-size="10.5" font-weight="600" fill="#191919">~US$ 310</text>
-    <rect x="200" y="70" width="69" height="22" rx="4" fill="#257de0"/>
-    <text x="277" y="86" font-size="10.5" font-weight="600" fill="#191919">~US$ 51</text>
-    <rect x="200" y="120" width="4" height="22" rx="2" fill="#257de0"/>
-    <text x="212" y="136" font-size="10.5" font-weight="600" fill="#191919">~US$ 3</text>
-  </svg>
-</div>
-<p class="caption">Polling: 1.000 usuarios × 60 consultas por hora × 12 horas × 20 documentos, más las aperturas (~518 millones de lecturas al mes). El aviso en vivo solo cobra la apertura y los documentos que cambian. Calculado con la tarifa alta (US$ 0,06 por 100.000); con la baja, todos los valores se reducen a la mitad.</p>
+<div class="figure"><div class="ttl">Lecturas de Firestore al mes con 1.000 concurrentes: polling frente a aviso en vivo (US$, tarifa alta)</div><svg viewBox="0 0 720 156" width="100%" role="img" aria-label="Polling frente a aviso en vivo"><text x="0" y="30" text-anchor="start" font-size="10" fill="#191919" font-weight="400">Polling cada 60 s</text><text x="0" y="45" text-anchor="start" font-size="8.5" fill="#666" font-weight="400">pregunta aunque no haya cambios</text><rect x="200" y="20" width="420" height="22" rx="4" fill="#e8710a"/><text x="628.0" y="36" text-anchor="start" font-size="10.5" fill="#191919" font-weight="600">~US$ 310</text><text x="0" y="80" text-anchor="start" font-size="10" fill="#191919" font-weight="400">Aviso en vivo, como está hoy</text><text x="0" y="95" text-anchor="start" font-size="8.5" fill="#666" font-weight="400">20 documentos por apertura</text><rect x="200" y="70" width="69" height="22" rx="4" fill="#0078d4"/><text x="277.0967741935484" y="86" text-anchor="start" font-size="10.5" fill="#191919" font-weight="600">~US$ 51</text><text x="0" y="130" text-anchor="start" font-size="10" fill="#191919" font-weight="400">Aviso en vivo, optimizado</text><text x="0" y="145" text-anchor="start" font-size="8.5" fill="#666" font-weight="400">catálogo en un solo documento</text><rect x="200" y="120" width="4" height="22" rx="4" fill="#0078d4"/><text x="212.06451612903226" y="136" text-anchor="start" font-size="10.5" fill="#191919" font-weight="600">~US$ 3</text><line x1="200" y1="10" x2="200" y2="150" stroke="#cfcfcf"/></svg><p class="caption" style="margin-bottom:0">Polling: 1.000 usuarios × 60 consultas por hora × 12 horas × 20 documentos. El aviso en vivo solo cobra la apertura y los documentos que cambian.</p></div>
 
-<div class="callout bad"><b>El costo que más pesa no es el aviso en vivo, es App Check en web.</b> Con la configuración por defecto (token de 1 hora), cada visita web paga una verificación de reCAPTCHA. Opciones: alargar la vida del token a un día o más (reduce las verificaciones en más de 90 %), aplicar App Check solo en las apps móviles, donde no tiene costo, o mantener la web en modo monitoreo.</div>
+<div class="callout bad"><b>El costo que más pesa no es el aviso en vivo, es App Check en web.</b> Con el token por defecto (1 hora), cada visita web paga una verificación de reCAPTCHA: ~US$ 4.200 al mes a 1.000 concurrentes. Opciones: alargar la vida del token, aplicar App Check exigido solo en las apps móviles (sin costo) o dejar la web en monitoreo.</div>
 
-<h3>Optimizaciones disponibles</h3>
+<h3>Costo de la PoC desplegada hoy</h3>
 <table>
-  <tr><th style="width:32%">Optimización</th><th>Efecto</th><th style="width:16%">Esfuerzo</th></tr>
-  <tr><td>Catálogo en un solo documento</td><td>Cada apertura lee 1 documento en vez de 20: Firestore baja de ~US$ 51 a ~US$ 3 al mes. Las apps no cambian su contrato.</td><td>Bajo</td></tr>
-  <tr><td>App Check nativo y token largo en web</td><td>Evita el costo de reCAPTCHA por visita.</td><td>Bajo</td></tr>
-  <tr><td>CDN (Cloud CDN o Front Door) delante de las imágenes</td><td>Abarata y acelera la primera descarga con muchos dispositivos nuevos. Conviene desde ~10.000 concurrentes.</td><td>Medio</td></tr>
-  <tr><td>Imágenes en WebP y tamaño acotado</td><td>Ya aplicado: ~40 KB por imagen y límite de 500 KB en el backend.</td><td>Hecho</td></tr>
+  <tr><th>Recurso</th><th>Configuración</th><th class="num">US$ / mes</th></tr>
+  <tr><td>Azure Container Apps (2 apps)</td><td>Consumo, escala a cero; dentro de la cuota sin costo con uso de demo</td><td class="num">0–5</td></tr>
+  <tr><td>Azure Container Registry</td><td>Basic</td><td class="num">~5</td></tr>
+  <tr><td>Log Analytics</td><td>Retención 30 días, volumen mínimo</td><td class="num">0–3</td></tr>
+  <tr><td>Azure Blob y Firebase (Firestore, Storage, Remote Config)</td><td>Dentro de las cuotas sin costo</td><td class="num">~0</td></tr>
+  <tr><td><b>Total</b></td><td></td><td class="num"><b>~5–15</b></td></tr>
 </table>
 
-<h2>Escalabilidad</h2>
-<p>El diseño separa el camino de escritura (pocas publicaciones al día) del de lectura (todos los usuarios). Los usuarios nunca tocan el backend: leen de Firestore y del almacenamiento, que escalan solos. Por eso agregar usuarios no exige agregar servidores; solo aumenta el consumo facturado.</p>
-
-<div class="figure">
-  <div class="ttl">Un publicador, muchos lectores: qué crece con los usuarios</div>
-  <svg viewBox="0 0 720 200" width="100%" role="img" aria-label="Escalabilidad">
-    <defs><marker id="c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#9a9a9a"/></marker>
-    <marker id="cb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#257de0"/></marker></defs>
-    <g font-size="10.5">
-      <rect x="10" y="70" width="120" height="56" rx="8" fill="#fff" stroke="#cfcfcf"/>
-      <text x="70" y="93" text-anchor="middle" font-weight="600">Backend</text>
-      <text x="70" y="109" text-anchor="middle" font-size="9" fill="#666">decenas de</text>
-      <text x="70" y="120" text-anchor="middle" font-size="9" fill="#666">publicaciones al día</text>
-      <rect x="230" y="30" width="170" height="56" rx="8" fill="#e8f1fc" stroke="#257de0" stroke-width="1.5"/>
-      <text x="315" y="53" text-anchor="middle" font-weight="600">Firestore</text>
-      <text x="315" y="70" text-anchor="middle" font-size="9" fill="#444">1 cambio → N avisos</text>
-      <rect x="230" y="112" width="170" height="56" rx="8" fill="#fff" stroke="#cfcfcf"/>
-      <text x="315" y="135" text-anchor="middle" font-weight="600">Almacenamiento</text>
-      <text x="315" y="152" text-anchor="middle" font-size="9" fill="#666">1 descarga por dispositivo y versión</text>
-    </g>
-    <line x1="130" y1="90" x2="226" y2="62" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#c)"/>
-    <line x1="130" y1="108" x2="226" y2="136" stroke="#9a9a9a" stroke-width="1.5" marker-end="url(#c)"/>
-    <g fill="#fff" stroke="#cfcfcf">
-      <rect x="520" y="14" width="80" height="26" rx="5"/><rect x="520" y="48" width="80" height="26" rx="5"/><rect x="520" y="82" width="80" height="26" rx="5"/><rect x="520" y="116" width="80" height="26" rx="5"/>
-    </g>
-    <g font-size="9.5" text-anchor="middle"><text x="560" y="31">app 1</text><text x="560" y="65">app 2</text><text x="560" y="99">app 3</text><text x="560" y="133">…</text></g>
-    <text x="560" y="165" text-anchor="middle" font-size="10" font-weight="600">N usuarios</text>
-    <text x="560" y="180" text-anchor="middle" font-size="9" fill="#666">no pasan por el backend</text>
-    <g stroke="#257de0" stroke-width="1.8">
-      <line x1="400" y1="50" x2="516" y2="27" marker-end="url(#cb)"/><line x1="400" y1="56" x2="516" y2="61" marker-end="url(#cb)"/><line x1="400" y1="62" x2="516" y2="95" marker-end="url(#cb)"/><line x1="400" y1="68" x2="516" y2="129" marker-end="url(#cb)"/>
-    </g>
-    <path d="M520,140 C470,150 440,145 404,142" fill="none" stroke="#9a9a9a" stroke-width="1.3" stroke-dasharray="4 3" marker-end="url(#c)"/>
-    <text x="620" y="58" font-size="9" fill="#257de0">aviso en vivo</text>
-    <text x="455" y="162" font-size="9" fill="#666">descarga</text>
-  </svg>
-</div>
-
-<h3>Costo mensual estimado según la escala (US$, tarifa alta, sin CDN)</h3>
+<h3>Costo según la escala (US$ al mes, tarifa alta, sin CDN)</h3>
 <table>
-  <tr><th>Usuarios concurrentes</th><th class="num">Aperturas / mes</th><th class="num">Firestore (20 docs)</th><th class="num">Firestore (1 doc)</th><th class="num">Imágenes sin CDN</th><th class="num">App Check web, token 1 h</th></tr>
-  <tr><td>1.000</td><td class="num">4,3 M</td><td class="num">~51</td><td class="num">~3</td><td class="num">~55</td><td class="num">~4.200</td></tr>
-  <tr><td>10.000</td><td class="num">43 M</td><td class="num">~520</td><td class="num">~26</td><td class="num">~575</td><td class="num">~43.000</td></tr>
-  <tr><td>100.000</td><td class="num">432 M</td><td class="num">~5.200</td><td class="num">~260</td><td class="num">~4.000–5.800 → usar CDN</td><td class="num">no viable: usar App Check nativo</td></tr>
+  <tr><th>Concurrentes</th><th class="num">Aperturas / mes</th><th class="num">Firestore (20 docs)</th><th class="num">Firestore (1 doc)</th><th class="num">Imágenes sin CDN</th><th>Recomendación</th></tr>
+  <tr><td>1.000</td><td class="num">4,3 M</td><td class="num">~51</td><td class="num">~3</td><td class="num">~35–55</td><td>H1</td></tr>
+  <tr><td>10.000</td><td class="num">43 M</td><td class="num">~520</td><td class="num">~26</td><td class="num">~400–575</td><td>H3 empieza a compensar</td></tr>
+  <tr><td>100.000</td><td class="num">432 M</td><td class="num">~5.200</td><td class="num">~260</td><td class="num">~4.000–5.800</td><td>H3 (CDN obligatorio)</td></tr>
 </table>
-<p class="caption">Los costos crecen en proporción a las aperturas de la app y a los dispositivos nuevos, no a los cambios de foto. Con catálogo en un documento y App Check nativo, 100.000 concurrentes costarían del orden de US$ 300 en Firestore más la transferencia de imágenes, que conviene servir desde un CDN.</p>
+<p class="caption">Los costos crecen con las aperturas y los dispositivos nuevos, no con los cambios de foto. Guardar el catálogo en un solo documento baja Firestore ~95 %.</p>
 
-<h3>Límites de la plataforma</h3>
+<h2>Escalabilidad y límites</h2>
+<p>El diseño separa la escritura (pocas publicaciones al día) de la lectura (todos los usuarios). El catálogo y el aviso escalan en Firestore sin tocar el backend. El backend solo entra en la lectura para firmar URL de versiones nuevas: una solicitud liviana por imagen y dispositivo, que el propio backend reutiliza durante cinco minutos.</p>
 <table>
-  <tr><th style="width:30%">Límite</th><th style="width:22%">Valor</th><th>Qué significa aquí</th></tr>
-  <tr><td>Conexiones en tiempo real de Remote Config</td><td>20 millones por proyecto</td><td>Muy por encima de la escala esperada; si se excede, el SDK vuelve al fetch periódico.</td></tr>
-  <tr><td>Conexiones de clientes a Firestore</td><td>Del orden de 1 millón por base de datos (a confirmar en las cuotas vigentes)</td><td>Holgado para un banco; más allá, se reparte por regiones o proyectos.</td></tr>
-  <tr><td>Escrituras sostenidas sobre un mismo documento</td><td>~1 por segundo</td><td>Las publicaciones son pocas al día; el contador de versión del catálogo no es un cuello de botella.</td></tr>
-  <tr><td>Backend</td><td>Sin estado; una instancia pequeña</td><td>Solo atiende al área funcional. Se escala por disponibilidad, no por usuarios finales.</td></tr>
+  <tr><th style="width:30%">Límite</th><th style="width:24%">Valor</th><th>Qué significa aquí</th></tr>
+  <tr><td>Conexiones a Firestore</td><td>Del orden de 1 millón por base de datos</td><td>Holgado; más allá se reparte por regiones o proyectos.</td></tr>
+  <tr><td>Conexiones en tiempo real de Remote Config</td><td>20 millones por proyecto</td><td>Muy por encima de la escala esperada.</td></tr>
+  <tr><td>Escrituras sobre un mismo documento</td><td>~1 por segundo</td><td>Las publicaciones son pocas al día.</td></tr>
+  <tr><td>Backend</td><td>Sin estado; escala horizontal en Container Apps</td><td>El límite por IP es por réplica; con Front Door pasa al borde.</td></tr>
+  <tr><td>Espacio en Cloud Storage para Firebase</td><td>5 GB sin costo</td><td>Al superarlo, mover las imágenes a Azure Storage (H1).</td></tr>
 </table>
 
-<h2 class="pb">Seguridad: implementado y pendiente</h2>
+<h2 class="pb">Resultados de la PoC</h2>
+<table>
+  <tr><th style="width:4%">#</th><th style="width:26%">Escenario de prueba</th><th style="width:14%">Estado</th><th>Resultado</th></tr>
+  <tr><td>1</td><td>Publicar con la app abierta</td><td class="ok">Cumplido</td><td>La imagen cambia sin recargar: ~100 ms del commit al aviso; 1,5–2,9 s de punta a punta.</td></tr>
+  <tr><td>2</td><td>Pasar de v1 a v2</td><td class="ok">Cumplido</td><td>Cada versión tiene su ruta inmutable; la app descarga solo la nueva. La misma foto dos veces no crea versión.</td></tr>
+  <tr><td>3</td><td>Retirar un producto</td><td class="ok">Cumplido</td><td>Desaparece en vivo; el archivo sigue en el almacenamiento.</td></tr>
+  <tr><td>4</td><td>Publicar con la app cerrada</td><td class="pend">Prueba manual</td><td>Al abrir, el listener se pone al día. Falta registrar la prueba manual.</td></tr>
+  <tr><td>5</td><td>Usar la app sin conexión</td><td class="pend">Prueba manual</td><td>Catálogo e imágenes en caché local. Falta registrar la prueba manual.</td></tr>
+  <tr><td>6</td><td>Escribir desde un cliente</td><td class="ok">Cumplido</td><td>Reglas de Firestore y Storage y Azure sin acceso anónimo: 8 de 8 verificaciones.</td></tr>
+  <tr><td>7</td><td>Solicitud sin App Check</td><td class="ok">Cumplido</td><td>Pedido de URL de imágenes sin token: 401. Firestore en monitoreo.</td></tr>
+  <tr><td>8</td><td>Web y Flutter reflejan el cambio</td><td class="ok">Cumplido</td><td>Mismo catálogo y misma entrega de imágenes.</td></tr>
+  <tr><td>9</td><td>Imágenes en Azure</td><td class="ok">Cumplido</td><td>H1 desplegado con Blob privado y SAS de delegación de usuario. Front Door (H3) diseñado, no desplegado por costo.</td></tr>
+  <tr><td>10</td><td>Imágenes privadas</td><td class="ok">Cumplido</td><td>Enlace directo rechazado (403 en Firebase, 409 en Azure); URL firmadas de 10 minutos; la URL no aparece en la página.</td></tr>
+</table>
+
+<h3>Aprendizajes</h3>
+<ul>
+  <li><b>App Check protegía el catálogo, no las imágenes:</b> un <code>&lt;img&gt;</code> no puede enviar el token. Por eso se exige al pedir la URL firmada.</li>
+  <li><b>Una URL firmada distinta en cada pedido rompería la caché.</b> El backend reutiliza cada URL mientras le quede la mitad de su vida, y la app guarda los bytes con la ruta versionada como clave.</li>
+  <li><b>CORS es obligatorio</b> en el almacén para descargar con <code>fetch</code> desde la web y desde Flutter web.</li>
+  <li><b>Azure Blob solo acepta metadatos ASCII</b>: un nombre con tildes hacía fallar la subida. Corregido.</li>
+  <li><b>Cloud Storage para Firebase exige el plan Blaze</b> en proyectos nuevos.</li>
+  <li><b>Nombres adivinables</b> (<code>v1.png</code>) permitían ver arte no lanzado: se cambiaron a <code>vN-&lt;huella&gt;</code> de 128 bits.</li>
+</ul>
+
+<h2>Seguridad: implementado y pendiente</h2>
 <table>
   <tr><th style="width:30%">Control</th><th style="width:14%">Estado</th><th>Detalle</th></tr>
-  <tr><td>Identidad del publicador</td><td class="ok">Implementado</td><td>Entra ID con app role <code>CardImages.Publish</code>; solo usuarios asignados inician sesión. El backend valida firma, emisor, audiencia y rol.</td></tr>
-  <tr><td>Escritura solo desde el backend</td><td class="ok">Implementado</td><td>Reglas de Firestore y Storage; en Azure, sin claves compartidas y solo identidad con rol.</td></tr>
-  <tr><td>Trazabilidad</td><td class="ok">Implementado</td><td>Auditoría en Firestore con usuario, acción, versión y huella SHA-256, inaccesible para las apps.</td></tr>
-  <tr><td>Arte no lanzado</td><td class="ok">Implementado</td><td>Nombres no adivinables (128 bits). Sin listado anónimo del contenedor.</td></tr>
-  <tr><td>Origen de las solicitudes</td><td class="pend">Monitoreo</td><td>App Check con reCAPTCHA Enterprise en web. Pasar a aplicación tras revisar métricas.</td></tr>
-  <tr><td>HTTPS del backend</td><td class="pend">Pendiente</td><td>La PoC corre en <code>localhost</code>. En producción, Azure App Service o Container Apps con certificado administrado; PowerApps y Entra ID lo exigen.</td></tr>
-  <tr><td>Identidad del backend en producción</td><td class="pend">Pendiente</td><td>Identidad administrada de Azure en lugar de la sesión de desarrollador y de la clave de cuenta de servicio.</td></tr>
-  <tr><td>Cliente de prueba (Azure CLI)</td><td class="pend">Quitar</td><td>Preautorizado para pruebas sin navegador. Retirar para que solo PowerApps publique.</td></tr>
-  <tr><td>Almacenamiento privado</td><td class="pend">Según Seguridad</td><td>Si no se acepta lectura por URL: Front Door Premium con Private Link y WAF (Opción B).</td></tr>
+  <tr><td>Identidad del publicador</td><td class="ok">Hecho</td><td>Entra ID con app role <code>CardImages.Publish</code>; solo usuarios asignados.</td></tr>
+  <tr><td>Escritura solo desde el backend</td><td class="ok">Hecho</td><td>Reglas de Firestore y Storage; Azure sin claves compartidas.</td></tr>
+  <tr><td>Almacenamiento privado</td><td class="ok">Hecho</td><td>URL firmadas de 10 minutos, solo con App Check y límite por IP.</td></tr>
+  <tr><td>Trazabilidad</td><td class="ok">Hecho</td><td>Auditoría inaccesible para las apps.</td></tr>
+  <tr><td>HTTPS e identidad del backend</td><td class="ok">Hecho</td><td>Container Apps con certificado administrado e identidad administrada.</td></tr>
+  <tr><td>App Check en Firestore</td><td class="pend">Monitoreo</td><td>Pasar a exigido tras revisar métricas.</td></tr>
+  <tr><td>Cliente de prueba (Azure CLI)</td><td class="pend">Quitar</td><td>Preautorizado para pruebas; retirar para que solo PowerApps publique.</td></tr>
+  <tr><td>Aislamiento de red del almacén</td><td class="pend">Fase 3</td><td>Front Door Premium con Private Link y WAF (H3).</td></tr>
 </table>
 
 <h2>Próximos pasos y decisiones abiertas</h2>
 <ul class="check">
-  <li><b>Seguridad y Cumplimiento:</b> ¿pueden las imágenes de marketing vivir en Google Cloud y ser legibles por URL? Con el árbol de decisión, define A1, H1, B o C.</li>
-  <li><b>Negocio:</b> ¿basta con ver los cambios en la próxima apertura? Si la respuesta es sí, el escenario D es el más simple.</li>
-  <li><b>Datos reales:</b> productos y usuarios activos por canal, para reemplazar los supuestos de costo.</li>
-  <li><b>Finanzas o Compras:</b> aprobar el plan Blaze con alerta de presupuesto (ya activado en el proyecto de pruebas).</li>
-  <li><b>Optimizar antes de escalar:</b> catálogo en un documento y App Check nativo o con token largo en web.</li>
-  <li><b>App móvil nativa:</b> compilar la app Flutter para iOS y Android, registrar sus apps en Firebase y probar los escenarios 4 y 5 en un teléfono.</li>
-  <li><b>Producción:</b> backend con HTTPS e identidad administrada, retirar el cliente de prueba y conectar el conector personalizado de PowerApps.</li>
-  <li><b>Presentar estos resultados al CoE.</b></li>
+  <li><b>Arquitectura:</b> aprobar H1 para producción inicial y H3 como destino corporativo.</li>
+  <li><b>Seguridad y Cumplimiento:</b> confirmar que el catálogo (sin datos personales) puede vivir en Firebase.</li>
+  <li><b>Datos reales:</b> productos, versiones y usuarios por canal, para recalcular costos y el umbral de 5 GB.</li>
+  <li><b>Optimizar:</b> catálogo en un documento y App Check con token largo en web.</li>
+  <li><b>App móvil nativa:</b> compilar Flutter para iOS y Android, con caché de imágenes en disco, y probar los escenarios 4 y 5.</li>
+  <li><b>PowerApps:</b> conector personalizado contra el backend en Container Apps.</li>
 </ul>
 
-<h2>Anexo: cómo ejecutar la demo</h2>
-<pre>npm start                                    # backend: portal y app web en http://localhost:3000
-cd mobile && flutter build web --dart-define-from-file=config.json
-python3 -m http.server 5050 -d build/web     # app Flutter en http://localhost:5050
-npm run check:rules &amp;&amp; npm run test:e2e      # verificaciones automáticas</pre>
-<p class="small">Configuración y guía completa para Windows en el README del repositorio privado <code>poc-imagenes-tarjetas</code>. Cambiar de almacenamiento: <code>IMAGE_STORE=firebase|azure</code> en <code>.env</code> y <code>npm run migrate:images</code>.</p>
+<h2>Anexo: cómo ejecutar</h2>
+<p>El repositorio es compatible con <b>Windows</b> (PowerShell; guía principal del README) y <b>macOS</b> (Terminal; sección macOS del README). Los scripts de configuración son los mismos en ambos.</p>
+<pre>npm install
+npm start                                    # portal y app web: http://localhost:3000
+npm run mobile:config
+cd mobile &amp;&amp; flutter run -d web-server --web-port 5050 --dart-define-from-file=config.json
+npm run poc:emu                              # verificaciones automáticas, sin nube
+npm run deploy:aca -- --name poc-tarjetas-azure --set IMAGE_STORE=azure --set CATALOG_PREFIX=azure_</pre>
 
 <h3>Fuentes de precios y límites</h3>
 <ul class="small">
-  <li>Firebase Pricing: firebase.google.com/pricing</li>
-  <li>Firestore pricing: cloud.google.com/firestore/pricing · firebase.google.com/docs/firestore/pricing</li>
-  <li>Cloud Storage for Firebase, requisito del plan Blaze: firebase.google.com/docs/storage/faqs-storage-changes-announced-sept-2024</li>
-  <li>reCAPTCHA, facturación y niveles: docs.cloud.google.com/recaptcha/docs/billing-information</li>
-  <li>Cuotas de Remote Config y fuentes del documento original (consultadas el 15 de diciembre de 2026)</li>
+  <li>Firebase Pricing: firebase.google.com/pricing · Firestore: cloud.google.com/firestore/pricing</li>
+  <li>Cloud Storage para Firebase y plan Blaze: firebase.google.com/docs/storage/faqs-storage-changes-announced-sept-2024</li>
+  <li>reCAPTCHA, facturación: cloud.google.com/recaptcha/docs/billing-information</li>
+  <li>Azure Front Door, Blob Storage y Container Apps: azure.microsoft.com/pricing (calculadora de precios)</li>
+  <li>Cloud CDN, Cloud Armor y balanceo de carga: cloud.google.com/pricing</li>
 </ul>
 
 </body>

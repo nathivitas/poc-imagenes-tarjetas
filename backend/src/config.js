@@ -47,6 +47,15 @@ export const config = {
     publicBaseUrl: env.IMAGE_PUBLIC_BASE_URL ?? '',
   },
 
+  // Acceso a las imágenes: almacén privado + URL firmadas que caducan, entregadas solo a la app
+  imageAccess: {
+    ttlSeconds: num(env.SIGNED_URL_TTL_SECONDS, 600),
+    // App Check en GET /images/url: enforce (rechaza sin token) | monitor (solo registra) | off
+    appCheck: env.IMAGE_APPCHECK || (env.APP_CHECK_SITE_KEY ? 'enforce' : 'off'),
+    // Solicitudes de URL por minuto y por IP
+    ratePerMinute: num(env.IMAGE_RATE_PER_MINUTE, 120),
+  },
+
   channels: ['persona', 'empresas'],
   remoteConfigEnabled: env.REMOTE_CONFIG_ENABLED === 'true',
 };

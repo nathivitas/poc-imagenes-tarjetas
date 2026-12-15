@@ -19,3 +19,4 @@ export const bucket = config.imageStore === 'firebase'
   ? (await import('firebase-admin/storage')).getStorage(app).bucket()
   : null;
 export const remoteConfig = () => getRemoteConfig(app);
+export const appCheck = async () => (await import('firebase-admin/app-check')).getAppCheck(app);

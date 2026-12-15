@@ -8,6 +8,11 @@ const keys = [
   'FIREBASE_AUTH_DOMAIN', 'FIREBASE_MESSAGING_SENDER_ID', 'APP_CHECK_SITE_KEY',
 ];
 const cfg = Object.fromEntries(keys.map((k) => [k, readEnv(k)]));
+// Backend que entrega las URL firmadas y catálogo que escucha la app
+//   npm run mobile:config -- --backend https://poc-tarjetas-azure….azurecontainerapps.io --prefix azure_
+const arg = (n) => (process.argv.includes(n) ? process.argv[process.argv.indexOf(n) + 1] : undefined);
+cfg.BACKEND_URL = (arg('--backend') ?? `http://localhost:${readEnv('PORT') || 3000}`).replace(/\/+$/, '');
+cfg.CATALOG_COLLECTION = `${arg('--prefix') ?? readEnv('CATALOG_PREFIX')}cardProducts`;
 const missing = keys.filter((k) => !cfg[k] && k !== 'APP_CHECK_SITE_KEY');
 if (missing.length) throw new Error(`Faltan en .env: ${missing.join(', ')}`);
 writeFileSync('mobile/config.json', `${JSON.stringify(cfg, null, 2)}\n`);

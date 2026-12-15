@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "description": "PoC Opción A: imágenes de tarjetas centralizadas en Firebase (Cloud Storage + Firestore + Remote Config)",
+  "author": "nathivitas",
   "engines": {
     "node": ">=22"
   },

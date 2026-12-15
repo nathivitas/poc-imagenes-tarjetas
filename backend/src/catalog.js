@@ -203,6 +203,12 @@ export async function listProducts() {
   return snap.docs.map(serialize);
 }
 
+export async function getProduct(productId) {
+  assertProductId(productId);
+  const snap = await products.doc(productId).get();
+  return snap.exists ? serialize(snap) : null;
+}
+
 export async function listAudit({ productId, limit = 50 }) {
   let q = audit.orderBy('at', 'desc').limit(Math.min(Number(limit) || 50, 200));
   if (productId) {

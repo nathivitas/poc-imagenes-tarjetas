@@ -19,7 +19,8 @@ const check = (ok, label, extra = '') => {
 // --- backend ---
 const server = spawn(process.execPath, [fileURLToPath(new URL('../src/server.js', import.meta.url))], {
   // El E2E usa identidades de prueba por cabecera, aunque .env tenga AUTH_MODE=entra
-  env: { ...process.env, PORT: String(PORT), AUTH_MODE: 'dev' },
+  // IMAGE_APPCHECK=enforce: la prueba no tiene token, así que /images/url debe rechazarla
+  env: { ...process.env, PORT: String(PORT), AUTH_MODE: 'dev', IMAGE_APPCHECK: 'enforce' },
   stdio: ['ignore', 'pipe', 'inherit'],
 });
 await new Promise((resolve, reject) => {
@@ -77,9 +78,17 @@ try {
   console.log(`  ⏱  publicación → aviso en el listener: ${receivedAt - t0} ms (incluye validación y subida)`);
   console.log(`  ⏱  commit en Firestore → aviso: ${receivedAt - doc.updatedAt.toMillis()} ms`);
 
-  const imgRes = await fetch(doc.imageUrl);
+  // Almacén privado: el enlace permanente no sirve; sin App Check no se entregan URL firmadas
+  const direct = await fetch(doc.imageUrl);
+  check(!direct.ok, 'el enlace directo al almacén no abre la imagen (almacén privado)', `HTTP ${direct.status}`);
+  const noAc = await fetch(`${BASE}/images/url?productId=tarjeta-oro&v=${before + 1}`);
+  check(noAc.status === 401, 'pedir URL firmada sin App Check → 401', `HTTP ${noAc.status}`);
+  // La URL firmada (aquí, la miniatura del portal) sí descarga la imagen
+  const cards = await (await fetch(`${BASE}/api/cards`, { headers: PUBLISHER })).json();
+  const signed = cards.items.find((c) => c.productId === 'tarjeta-oro')?.previewUrl;
+  const imgRes = await fetch(signed);
   const cc = imgRes.headers.get('cache-control') ?? '';
-  check(imgRes.ok && imgRes.headers.get('content-type')?.startsWith('image/png'), 'la imagen se descarga', `${img.length} B`);
+  check(imgRes.ok && imgRes.headers.get('content-type')?.startsWith('image/png'), 'la URL firmada descarga la imagen', `${img.length} B`);
   check(cc.includes('immutable') || cc.includes('max-age=31536000'), 'Cache-Control largo en la imagen', cc || '(el emulador no devuelve la cabecera)');
   const meta = await imageStore.info(doc.imagePath);
   check(meta.cacheControl === 'public, max-age=31536000, immutable', `Cache-Control guardado en el objeto (${imageStore.provider})`, meta.cacheControl);

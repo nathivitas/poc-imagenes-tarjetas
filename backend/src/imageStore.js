@@ -1,7 +1,8 @@
 // Dónde viven los archivos de imagen. Mismo contrato para ambos proveedores:
 //   save(path, buffer, { contentType, cacheControl, metadata })  → nunca sobrescribe (409 si existe)
 //   info(path) → { exists, cacheControl, contentType, bytes }
-//   publicUrl(path) → URL que guardan el catálogo y las apps
+//   publicUrl(path) → URL permanente que guarda el catálogo (con el almacén privado, sola no sirve)
+//   signedUrl(path, ttlSeconds) → URL firmada de solo lectura que caduca (null en el emulador)
 import { config } from './config.js';
 import { HttpError } from './errors.js';
 
@@ -35,11 +36,23 @@ async function firebaseStore() {
       return { exists, cacheControl: m.cacheControl, contentType: m.contentType, bytes: Number(m.size) };
     },
     publicUrl: (path) => `${base}/v0/b/${config.bucket}/o/${encodeURIComponent(path)}?alt=media`,
+    // URL firmada V4 de Cloud Storage: se firma con la clave de la cuenta de servicio, sin llamadas de red.
+    // No pasa por storage.rules (que bloquean la lectura pública).
+    async signedUrl(path, ttlSeconds) {
+      if (config.storageEmulatorHost) return null; // el emulador no firma: el backend sirve la imagen
+      const [url] = await bucket.file(path).getSignedUrl({ version: 'v4', action: 'read', expires: Date.now() + ttlSeconds * 1000 });
+      return url;
+    },
+    async download(path) {
+      const [buffer] = await bucket.file(path).download();
+      const [m] = await bucket.file(path).getMetadata();
+      return { buffer, contentType: m.contentType, cacheControl: m.cacheControl };
+    },
   };
 }
 
 async function azureStore() {
-  const { BlobServiceClient } = await import('@azure/storage-blob');
+  const { BlobServiceClient, BlobSASPermissions, SASProtocol, generateBlobSASQueryParameters } = await import('@azure/storage-blob');
   const { DefaultAzureCredential } = await import('@azure/identity');
   const { account, container, publicBaseUrl } = config.azure;
   if (!account) throw new Error('Falta AZURE_STORAGE_ACCOUNT');
@@ -47,6 +60,18 @@ async function azureStore() {
   const service = new BlobServiceClient(`https://${account}.blob.core.windows.net`, new DefaultAzureCredential());
   const cont = service.getContainerClient(container);
   const base = (publicBaseUrl || `https://${account}.blob.core.windows.net/${container}`).replace(/\/$/, '');
+  const blobUrl = (path) => `${base}/${path.split('/').map(encodeURIComponent).join('/')}`;
+  // SAS de delegación de usuario: se firma con una clave que entrega Entra ID (la cuenta no tiene
+  // claves compartidas). La clave dura 6 horas y se reutiliza para muchas URL.
+  let delegation = null;
+  async function delegationKey(minValidMs) {
+    const now = Date.now();
+    if (!delegation || delegation.expiresAt - now < minValidMs) {
+      const expiresOn = new Date(now + 6 * 3600_000);
+      delegation = { key: await service.getUserDelegationKey(new Date(now - 5 * 60_000), expiresOn), expiresAt: expiresOn.getTime() };
+    }
+    return delegation.key;
+  }
   return {
     provider: 'azure',
     location: `${account}/${container}`,
@@ -72,7 +97,25 @@ async function azureStore() {
         throw err;
       }
     },
-    publicUrl: (path) => `${base}/${path.split('/').map(encodeURIComponent).join('/')}`,
+    publicUrl: blobUrl,
+    async signedUrl(path, ttlSeconds) {
+      const now = Date.now();
+      const key = await delegationKey((ttlSeconds + 300) * 1000);
+      const sas = generateBlobSASQueryParameters({
+        containerName: container,
+        blobName: path,
+        permissions: BlobSASPermissions.parse('r'), // solo lectura de este archivo
+        startsOn: new Date(now - 60_000), // tolera relojes desfasados
+        expiresOn: new Date(now + ttlSeconds * 1000),
+        protocol: SASProtocol.Https,
+      }, key, account);
+      return `${blobUrl(path)}?${sas}`;
+    },
+    async download(path) {
+      const buffer = await cont.getBlobClient(path).downloadToBuffer();
+      const p = await cont.getBlobClient(path).getProperties();
+      return { buffer, contentType: p.contentType, cacheControl: p.cacheControl };
+    },
   };
 }
 
