@@ -14,6 +14,8 @@ El informe [docs/resultados-poc.html](docs/resultados-poc.html) (también en PDF
 - las opciones de cada dimensión (almacén, protección, aviso, catálogo, hosting), una matriz de evaluación y por qué se descarta cada alternativa;
 - la arquitectura, el stack, los flujos, los costos y la hoja de ruta, incluido el escenario ideal con Front Door Premium y por qué se pospone.
 
+**Para probarlo en tu equipo sin ninguna cuenta:** `npm ci` y `npm run local` ([detalle](#probar-en-local-sin-cuentas-lo-más-rápido)).
+
 **Para probar los escenarios** (con y sin Remote Config, en los dos despliegues), con enlaces, paso a paso, diagramas y pros y contras: [docs/guia-de-pruebas.md](docs/guia-de-pruebas.md).
 
 ```
@@ -33,6 +35,48 @@ App web (index.html) y app Flutter (mobile/), según CATALOG_MODE (o ?modo= en l
 **Compatibilidad:** esta es una versión compatible con **Windows 10/11** (PowerShell; las secciones 1 a 9 de esta guía) y con **macOS** (Terminal; ver [Ejecutar en macOS](#ejecutar-en-macos)). Los scripts son los mismos en ambos sistemas. Todos los comandos se ejecutan desde la carpeta del proyecto.
 
 Autor: **nathivitas**.
+
+---
+
+## Probar en local sin cuentas (lo más rápido)
+
+Para quien clona el repositorio: corre el portal, el backend y la app en tu equipo, **sin cuentas de Firebase, Azure ni Microsoft** y sin costo. Firestore y Cloud Storage son los emuladores de Firebase, con un proyecto ficticio (`demo-tarjetas`).
+
+**Requisitos:** Node.js 22 o superior, Git y Java 21 o superior (para los emuladores). Instalación en [Windows](#1-instalar-los-requisitos-una-sola-vez) (`winget install -e --id Microsoft.OpenJDK.21` para Java) o [macOS](#ejecutar-en-macos) (`brew install openjdk@21`).
+
+```powershell
+git clone https://github.com/nathivitas/poc-imagenes-tarjetas.git
+cd poc-imagenes-tarjetas
+npm ci
+npm run local          # emuladores + 3 tarjetas de prueba + backend, en una sola terminal
+```
+
+En unos segundos aparece `Backend Canales en http://localhost:3000 (auth=dev, …)`. Abre, idealmente lado a lado:
+
+| Qué | Enlace |
+|---|---|
+| Portal de publicación | <http://localhost:3000/admin.html> |
+| App de usuario | <http://localhost:3000/> |
+| Datos de los emuladores (Firestore, Storage) | <http://localhost:4000> |
+
+**Inicio de sesión simulado.** En local no se inicia sesión con Microsoft. El portal muestra **Usuario** y **Rol** arriba a la derecha:
+- Con el rol `CardImages.Publish` puedes publicar, retirar y reactivar. El nombre que escribas queda en la auditoría.
+- Con `Viewer (sin permiso)` el backend responde **403**: es la prueba de que sin el rol no se publica.
+
+La identidad simulada **solo funciona en local**. Los despliegues en Azure validan el token real de Entra ID y rechazan la identidad simulada con **401** (probado).
+
+**Qué probar:**
+1. En el portal, elige **tarjeta-oro**, pulsa **Generar diseño de prueba** y luego **Publicar**. La app cambia la imagen sola, sin recargar, en menos de un segundo.
+2. **Retirar** y **Reactivar** Tarjeta Platinum: desaparece y vuelve en la app, con su imagen.
+3. En la app, cambia el **Canal** (Persona / Empresas).
+4. Cambia el rol a **Viewer** y prueba publicar: 403.
+5. La prueba sin conexión está en la [guía de pruebas](docs/guia-de-pruebas.md#prueba-6--sin-conexión-y-dónde-quedan-las-imágenes); usa `http://localhost:3000` en lugar de los enlaces de Azure. La de «ninguna URL usable» solo se puede comprobar en parte: en local no hay App Check, así que `/catalog` y `/images/url` responden 200. Que respondan 401 se comprueba en los despliegues.
+
+**Qué no hay en local:** Remote Config (no tiene emulador: con `?modo=remoteconfig` la app carga el catálogo al abrir, pero no recibe avisos en vivo), App Check, Azure Blob Storage y el inicio de sesión de Microsoft. Para verlos, usa los despliegues de la [guía de pruebas](docs/guia-de-pruebas.md#1-enlaces) o configura tus propias cuentas (secciones 1 a 9).
+
+Para detener todo: **Ctrl+C**. Los datos se borran al detenerse y se vuelven a cargar las 3 tarjetas al iniciar. Si un puerto está ocupado (3000, 4000, 8080, 9199), cierra el programa que lo usa.
+
+Prueba automática completa, sin abrir el navegador: `npm run poc:emu` (59 verificaciones).
 
 ---
 
@@ -201,7 +245,7 @@ Corre todo en local, sin cuentas ni costos. Requiere Java 21.
 npm run poc:emu        # seed + reglas + prueba E2E, automático
 ```
 
-En modo interactivo hacen falta dos ventanas de PowerShell: `npm run emulators` en una y `npm run start:emu` en la otra. La interfaz de los emuladores queda en http://localhost:4000.
+Para usarlo a mano: `npm run local` (una sola terminal; detalle en [Probar en local sin cuentas](#probar-en-local-sin-cuentas-lo-más-rápido)). También se puede en dos terminales: `npm run emulators` en una, y `npm run seed:emu` y `npm run start:emu` en la otra. La interfaz de los emuladores queda en http://localhost:4000.
 
 ## 9. Publicar en Azure Container Apps
 
@@ -315,6 +359,8 @@ Copia `service-account.json` y `.env` a la carpeta (sección 3) y protégelos: `
 ---
 
 ## Si quien ejecuta es otra persona
+
+Para solo probar, no hace falta ningún acceso: [Probar en local sin cuentas](#probar-en-local-sin-cuentas-lo-más-rápido). Lo que sigue es para usar los servicios reales.
 
 Cada servicio necesita que le den acceso a su cuenta:
 

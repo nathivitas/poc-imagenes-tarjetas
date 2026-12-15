@@ -355,6 +355,10 @@ Repositorio: <https://github.com/nathivitas/poc-imagenes-tarjetas>. Funciona en 
 
 ### Probar en local
 
+**Sin cuentas** (quien clona el repositorio): `npm ci` y `npm run local`. Levanta los emuladores de Firebase, carga 3 tarjetas y arranca el backend con inicio de sesión simulado (en el portal eliges usuario y rol). Abre <http://localhost:3000/admin.html> y <http://localhost:3000/>. Remote Config, App Check, Azure Blob y Entra ID no están en este modo. Detalle en el [README](../README.md#probar-en-local-sin-cuentas-lo-más-rápido).
+
+**Con los servicios reales** (requiere `.env` y `service-account.json`):
+
 ```powershell
 npm install
 npm start                      # http://localhost:3000 (modo de CATALOG_MODE en .env; por defecto documento)
