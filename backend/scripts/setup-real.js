@@ -2,19 +2,19 @@
 //   npm run setup:real -- <projectId>
 // - obtiene (o crea) la app web registrada y su config pública
 // - escribe .env (la config de emuladores queda en .env.emulators)
-import { execFileSync } from 'node:child_process';
 import { existsSync, writeFileSync, readFileSync } from 'node:fs';
+import { run } from './lib/platform.js';
 
 const projectId = process.argv[2];
 if (!projectId) {
   console.error('Uso: npm run setup:real -- <projectId>\n\nTus proyectos:');
-  execFileSync('npx', ['firebase', 'projects:list'], { stdio: 'inherit' });
+  console.log(run('npx', ['firebase', 'projects:list']));
   process.exit(1);
 }
 
 const fb = (...args) => {
-  const out = execFileSync('npx', ['firebase', ...args, '--project', projectId, '--json'], { encoding: 'utf8' });
-  const json = JSON.parse(out);
+  const out = run('npx', ['firebase', ...args, '--project', projectId, '--json']);
+  const json = JSON.parse(out.slice(out.indexOf('{')));
   if (json.status !== 'success') throw new Error(json.error ?? out);
   return json.result;
 };
@@ -51,6 +51,7 @@ PORT=${keep('PORT', '3000')}
 AUTH_MODE=${keep('AUTH_MODE', 'dev')}
 ENTRA_TENANT_ID=${keep('ENTRA_TENANT_ID', '')}
 ENTRA_AUDIENCE=${keep('ENTRA_AUDIENCE', '')}
+ENTRA_CLIENT_ID=${keep('ENTRA_CLIENT_ID', '')}
 ENTRA_PUBLISH_ROLE=${keep('ENTRA_PUBLISH_ROLE', 'CardImages.Publish')}
 
 # Imágenes: firebase (Cloud Storage, requiere Blaze) | azure (Blob Storage)

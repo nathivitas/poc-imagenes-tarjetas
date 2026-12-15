@@ -19,7 +19,7 @@
     "emulators": "firebase emulators:start --project demo-tarjetas",
     "start:emu": "node --env-file=.env.emulators --watch backend/src/server.js",
     "poc:emu": "firebase emulators:exec --project demo-tarjetas \"node --env-file=.env.emulators backend/scripts/seed.js && node --env-file=.env.emulators backend/scripts/check-rules.js && node --env-file=.env.emulators backend/scripts/e2e.js\"",
-    "setup:azure": "bash backend/scripts/setup-azure.sh",
+    "setup:azure": "node backend/scripts/setup-azure.js",
     "setup:entra": "node backend/scripts/setup-entra.js"
   },
   "dependencies": {
