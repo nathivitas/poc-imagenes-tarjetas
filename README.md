@@ -240,6 +240,25 @@ O en el portal de Azure: Container App → **Contenedores** → **Variables de e
 
 Por defecto escala a cero cuando nadie lo usa (`--min-replicas 0`): el primer acceso después de un rato tarda unos segundos. Con `--min-replicas 1` queda siempre encendido.
 
+### 9.1 Borrar y reconstruir todo lo de Azure
+
+Todo lo de Azure de la PoC vive en el grupo `rg-poc-tarjetas`. Dos comandos lo borran y lo vuelven a crear; los mismos en Windows y macOS:
+
+```powershell
+npm run teardown:azure      # pide escribir el nombre del grupo para confirmar (--yes para no preguntar)
+npm run rebuild:azure       # crea todo de nuevo, en orden, y lo verifica (unos 10–15 minutos)
+```
+
+`teardown:azure` muestra lo que va a borrar y luego:
+
+- borra el grupo completo: los dos Container Apps, el entorno, el registro, la identidad, Log Analytics y la cuenta de almacenamiento **con sus imágenes**;
+- quita de Entra ID las URL de redirección y de App Check los dominios de las apps borradas (los de `localhost` se conservan);
+- vacía `AZURE_STORAGE_ACCOUNT` y `ACA_REGISTRY` en `.env`, para que la reconstrucción cree nombres nuevos.
+
+No toca Firebase ni el registro de la app en Entra ID. El catálogo `azure_cardProducts` queda apuntando a imágenes borradas hasta reconstruir.
+
+`rebuild:azure` ejecuta `setup:azure`, `setup:cors`, los dos `deploy:aca` y `seed --force` sobre el catálogo de Azure. Al final verifica que las dos apps respondan con su almacén, que pedir una URL sin App Check dé 401, que el enlace directo a una imagen de Azure se rechace y que la URL firmada descargue. Si un paso falla, se corrige y se vuelve a ejecutar: lo ya creado se reutiliza. Las URL de las apps cambian en cada reconstrucción. Requisitos: `.env`, `service-account.json`, `az login` y `npx firebase login`.
+
 ---
 
 ## Ejecutar en macOS
@@ -336,7 +355,7 @@ Con `service-account.json` y `.env` copiados, la otra persona solo necesita el a
 | `mobile/` | App Flutter (web, Android, iOS) con el mismo listener, caché y App Check |
 | `docs/` | Informe de resultados de la PoC (HTML y PDF) |
 | `firestore.rules`, `storage.rules` | Los clientes solo leen el catálogo; solo el backend escribe |
-| `backend/scripts/` | Configuración (`setup-*`), `seed`, `publish`, `check-rules`, `e2e`, `migrate-images`, `mobile-config`, `deploy-aca` |
+| `backend/scripts/` | Configuración (`setup-*`), `seed`, `publish`, `check-rules`, `e2e`, `migrate-images`, `mobile-config`, `deploy-aca`, `teardown-azure`, `rebuild-azure` |
 | `Dockerfile` | Imagen del backend para Azure Container Apps (sin `.env` ni credenciales) |
 | `web/deploy-badge.js` | Franja y etiqueta del despliegue (Azure o Firebase) en el portal y la app |
 

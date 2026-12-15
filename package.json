@@ -26,7 +26,9 @@
     "mobile:config": "node backend/scripts/mobile-config.js",
     "migrate:images": "node --env-file=.env backend/scripts/migrate-images.js",
     "setup:cors": "node backend/scripts/setup-cors.js",
-    "deploy:aca": "node backend/scripts/deploy-aca.js"
+    "deploy:aca": "node backend/scripts/deploy-aca.js",
+    "teardown:azure": "node backend/scripts/teardown-azure.js",
+    "rebuild:azure": "node backend/scripts/rebuild-azure.js"
   },
   "dependencies": {
     "@azure/identity": "^4.14.1",
