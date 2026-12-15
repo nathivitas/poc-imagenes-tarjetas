@@ -72,7 +72,9 @@ function render(changedIds = new Set()) {
       el = document.createElement('article');
       el.className = 'card';
       el.dataset.id = p.productId;
-      el.innerHTML = '<img alt=""><div class="meta"><span class="name"></span><span class="ver"></span></div>';
+      // crossorigin: la copia en caché queda con cabeceras CORS y sirve también a apps que
+      // leen la imagen por JavaScript (p. ej. Flutter web) en el mismo navegador
+      el.innerHTML = '<img alt="" crossorigin="anonymous"><div class="meta"><span class="name"></span><span class="ver"></span></div>';
       grid.append(el);
     }
     el.querySelector('.name').textContent = p.name;

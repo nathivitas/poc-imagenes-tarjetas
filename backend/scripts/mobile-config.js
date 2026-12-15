@@ -1,0 +1,14 @@
+// Genera mobile/config.json (fuera de git) con la config pública de Firebase tomada de .env.
+// La app Flutter la recibe con:  flutter run --dart-define-from-file=config.json
+import { writeFileSync } from 'node:fs';
+import { readEnv } from './lib/platform.js';
+
+const keys = [
+  'FIREBASE_PROJECT_ID', 'STORAGE_BUCKET', 'FIREBASE_WEB_API_KEY', 'FIREBASE_WEB_APP_ID',
+  'FIREBASE_AUTH_DOMAIN', 'FIREBASE_MESSAGING_SENDER_ID', 'APP_CHECK_SITE_KEY',
+];
+const cfg = Object.fromEntries(keys.map((k) => [k, readEnv(k)]));
+const missing = keys.filter((k) => !cfg[k] && k !== 'APP_CHECK_SITE_KEY');
+if (missing.length) throw new Error(`Faltan en .env: ${missing.join(', ')}`);
+writeFileSync('mobile/config.json', `${JSON.stringify(cfg, null, 2)}\n`);
+console.log('✔ mobile/config.json generado desde .env');

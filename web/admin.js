@@ -110,7 +110,7 @@ async function loadCatalog() {
   $('ids').innerHTML = r.json.items.map((p) => `<option value="${esc(p.productId)}">${esc(p.name)}</option>`).join('');
   tbody.innerHTML = r.json.items.map((p) => `
     <tr>
-      <td><img src="${esc(p.imageUrl)}" alt=""></td>
+      <td><img src="${esc(p.imageUrl)}" alt="" crossorigin="anonymous"></td>
       <td><b>${esc(p.name)}</b><br><small>${esc(p.productId)}</small></td>
       <td>${esc(p.channels?.join(', '))}</td>
       <td>v${p.imageVersion}</td>
