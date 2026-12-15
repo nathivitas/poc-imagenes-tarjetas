@@ -49,12 +49,15 @@
   .check li::before { content: ""; position: absolute; left: -14pt; top: 2.5pt; width: 8pt; height: 8pt; border: 1.2pt solid var(--muted); border-radius: 2pt; }
   svg text { font-family: -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif; }
   .small { font-size: 8.5pt; color: var(--muted); }
+  .sc { font-size: 8.8pt; page-break-inside: avoid; } .sc ul { margin-bottom: 4pt; } .sc p { margin-bottom: 4pt; }
+  .sc h3 .tag { font-weight: 400; margin-left: 4pt; }
+  .two + .two { margin-top: 8pt; }
 </style>
 </head>
 <body>
 
 <h1>Imágenes centralizadas de tarjetas: resultados de la PoC y comparativa Firebase vs Azure</h1>
-<div class="meta"><span class="tag">15 dic 2026</span><span class="tag">naty</span><span class="tag">Versión 2 · amplía el documento de comparativa con la PoC ejecutada</span></div>
+<div class="meta"><span class="tag">15 dic 2026</span><span class="tag">naty</span><span class="tag">Versión 3 · amplía el documento de comparativa con la PoC ejecutada y todos los escenarios</span></div>
 
 <h2>Resumen ejecutivo</h2>
 <p class="lead">La prueba de concepto funciona de punta a punta con servicios reales. Un usuario del área funcional publica la foto desde un portal con Entra ID, y la app web y la app Flutter la cambian en pantalla en menos de dos segundos, sin polling.</p>
@@ -71,10 +74,11 @@
   <li><b>El aviso en vivo es casi gratuito y escala sin tocar el backend.</b> Lo que cuesta es abrir la app (leer el catálogo) y la primera descarga de cada imagen en cada dispositivo.</li>
   <li><b>Costo estimado con 1.000 usuarios concurrentes:</b> unos <b>US$ 100–160 al mes</b> con la configuración actual y app móvil. Con dos optimizaciones simples (catálogo en un documento y App Check nativo) baja a unos <b>US$ 60–110</b>. Con polling cada 60 s, solo las lecturas costarían unos US$ 310 al mes.</li>
   <li><b>Riesgo de costo detectado:</b> App Check en <b>web</b> con reCAPTCHA cobra cada verificación. Con la configuración por defecto serían unos <b>US$ 4.200 al mes</b> a 1.000 concurrentes. En móvil (App Attest y Play Integrity) no tiene costo.</li>
+  <li><b>Se analizaron siete escenarios</b>, desde todo en Firebase hasta todo en Azure, más uno sin aviso en vivo. Dos están probados de punta a punta: <b>A1</b> (todo Firebase, con Cloud Storage para Firebase) y <b>H1</b> (Firestore con imágenes en Azure Blob). Un árbol de decisión de cuatro preguntas lleva a cada uno.</li>
   <li><b>La decisión entre A y B sigue dependiendo de Seguridad y Cumplimiento:</b> si las imágenes de marketing pueden vivir en Google Cloud y ser legibles por URL. La PoC muestra que técnicamente ambas funcionan y que cambiar de una a otra no requiere tocar las apps.</li>
 </ul>
 
-<div class="callout"><b>Recomendación.</b> Si Seguridad lo permite, conviene la <b>Opción A</b> (todo en Firebase): es la más simple de operar y la más barata a la escala esperada. Si exige Azure para el contenido, conviene el <b>híbrido probado</b> (Firestore para el aviso y Azure Blob para las imágenes). Front Door Premium se agrega solo si Seguridad exige un almacenamiento privado, porque su costo base (~US$ 330 al mes) supera al resto de la solución.</div>
+<div class="callout"><b>Recomendación.</b> Si Seguridad lo permite, conviene la <b>Opción A</b> (A1, todo en Firebase): es la más simple de operar y la más barata a la escala esperada. Si exige Azure para el contenido, conviene el <b>híbrido probado</b> (H1: Firestore para el aviso y Azure Blob para las imágenes). Front Door Premium (B) se agrega solo si Seguridad exige un almacenamiento privado, porque su costo base (~US$ 330 al mes) supera al resto de la solución. Todo Azure (C) es posible, pero obliga a construir el aviso en vivo y una PoC nueva.</div>
 
 <h2>Qué se construyó</h2>
 <p>La PoC implementa las piezas del documento original con servicios reales: proyecto Firebase <code>poc-tarjetas-naty</code>, suscripción de Azure e inquilino de Entra ID. El código está en un repositorio privado de GitHub, con una guía de ejecución para Windows.</p>
@@ -228,26 +232,265 @@
   <li><b>Nombres adivinables</b> (<code>v1.png</code>) permitían ver arte no lanzado; se cambiaron a <code>vN-&lt;huella&gt;</code> con 128 bits del hash de la imagen.</li>
 </ul>
 
-<h2 class="pb">Comparativa de opciones con lo aprendido</h2>
-<p>La PoC agrega una tercera opción que no estaba en el documento original: el <b>híbrido</b>, con el catálogo y el aviso en Firestore y las imágenes en Azure Blob. Es lo que se ejecutó primero, sin plan Blaze.</p>
+<h2 class="pb">Todos los escenarios posibles</h2>
+<p>El documento original comparaba dos opciones. Con lo aprendido en la PoC, la decisión se separa en tres preguntas independientes, y cada combinación razonable es un escenario:</p>
+<ul>
+  <li><b>Dónde viven las imágenes:</b> Cloud Storage para Firebase, Azure Blob con lectura por URL, o Azure Blob privado detrás de Front Door.</li>
+  <li><b>Cómo se entera la app de un cambio:</b> listener de Firestore, señal de Remote Config, un servicio de Azure (Web PubSub) o sin aviso, consultando al abrir.</li>
+  <li><b>Dónde vive el catálogo:</b> documentos en Firestore o un archivo <code>catalog.json</code> junto a las imágenes.</li>
+</ul>
 
 <table>
-  <tr><th style="width:17%">Criterio</th><th style="width:28%">A · Solo Firebase</th><th style="width:28%">Híbrido probado · Firestore + Azure Blob</th><th>B · Front Door + Blob + Remote Config</th></tr>
-  <tr><td>Dónde viven las imágenes</td><td>Google Cloud</td><td>Azure</td><td>Azure, sin acceso público</td></tr>
-  <tr><td>Aviso en vivo</td><td>Listener de Firestore</td><td>Listener de Firestore</td><td>Remote Config (señal de versión)</td></tr>
-  <tr><td>Proveedores</td><td>1</td><td>2</td><td>2</td></tr>
-  <tr><td>Lectura de imágenes</td><td>Pública por URL, con nombre no adivinable</td><td>Pública por URL, con nombre no adivinable</td><td>Solo a través de Front Door (Private Link, WAF)</td></tr>
-  <tr><td>Publicación medida</td><td class="num">~1,5 s</td><td class="num">~2,5–2,9 s</td><td>No medida</td></tr>
-  <tr><td>Costo a 1.000 concurrentes*</td><td class="num">~US$ 100–160 / mes</td><td class="num">~US$ 100–150 / mes</td><td class="num">~US$ 430–500 / mes</td></tr>
-  <tr><td>Complejidad operativa</td><td><span class="ok">Baja</span></td><td><span class="pend">Media</span> (dos nubes)</td><td><span class="ko">Alta</span> (private endpoint, dos nubes)</td></tr>
-  <tr><td>Requisito previo</td><td>Plan Blaze aprobado</td><td>Suscripción de Azure</td><td>Front Door Premium y aprobación del private endpoint</td></tr>
-  <tr><td>Cuándo elegirla</td><td>Seguridad permite arte de marketing en Google Cloud</td><td>Seguridad exige Azure para el contenido, pero acepta lectura por URL</td><td>Seguridad exige almacenamiento privado sin acceso desde internet</td></tr>
+  <tr><th style="width:5%">ID</th><th style="width:21%">Escenario</th><th style="width:17%">Imágenes</th><th style="width:15%">Catálogo</th><th style="width:15%">Aviso</th><th style="width:11%">Estado</th><th class="num">US$ / mes*</th></tr>
+  <tr><td><b>A1</b></td><td>Todo Firebase (Opción A)</td><td>Cloud Storage para Firebase</td><td>Firestore</td><td>Listener de Firestore</td><td class="ok">Probado</td><td class="num">100–160</td></tr>
+  <tr><td><b>A2</b></td><td>Firebase sin Firestore</td><td>Cloud Storage para Firebase</td><td><code>catalog.json</code> en Storage</td><td>Remote Config</td><td class="pend">Diseñado</td><td class="num">75–110</td></tr>
+  <tr><td><b>H1</b></td><td>Híbrido</td><td>Azure Blob, lectura por URL</td><td>Firestore</td><td>Listener de Firestore</td><td class="ok">Probado</td><td class="num">75–135</td></tr>
+  <tr><td><b>H2</b></td><td>Híbrido con CDN</td><td>Azure Blob + Front Door Standard</td><td>Firestore</td><td>Listener de Firestore</td><td class="pend">Diseñado</td><td class="num">125–190</td></tr>
+  <tr><td><b>B</b></td><td>Opción B del documento</td><td>Blob privado + Front Door Premium</td><td><code>catalog.json</code> en Blob</td><td>Remote Config</td><td class="pend">Parcial</td><td class="num">400–450</td></tr>
+  <tr><td><b>C</b></td><td>Todo Azure, sin Firebase</td><td>Blob + Front Door</td><td><code>catalog.json</code> en Blob</td><td>Azure Web PubSub</td><td class="ko">No evaluado</td><td class="num">200–550</td></tr>
+  <tr><td><b>D</b></td><td>Sin aviso en vivo</td><td>Cualquiera</td><td><code>catalog.json</code></td><td>Consulta al abrir</td><td class="pend">Trivial</td><td class="num">75–130</td></tr>
 </table>
-<p class="small">* Configuración actual con app móvil, App Check nativo y el backend incluido. Supuestos y detalle en la sección siguiente.</p>
+<p class="small">* 1.000 usuarios concurrentes, app móvil, App Check nativo y backend incluido. Estimaciones con los supuestos de la sección de costos; los precios de Azure (Front Door Standard US$ 35 y Premium US$ 330 de base al mes, más tráfico; Web PubSub por unidad de 1.000 conexiones) son de lista y se confirman con la calculadora de Azure.</p>
+
+<div class="figure">
+  <div class="ttl">Cómo elegir: cuatro preguntas, en orden</div>
+  <svg viewBox="0 0 720 392" width="100%" role="img" aria-label="Árbol de decisión de escenarios">
+    <defs>
+      <marker id="d" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#9a9a9a"/></marker>
+    </defs>
+    <g font-size="10.5">
+      <rect x="10" y="10" width="340" height="52" rx="8" fill="#f5f5f5" stroke="#cfcfcf"/>
+      <text x="22" y="32" font-weight="600">1 · ¿Hay que ver el cambio con la app abierta,</text>
+      <text x="22" y="48" font-weight="600">sin reabrirla?</text>
+      <rect x="10" y="100" width="340" height="52" rx="8" fill="#f5f5f5" stroke="#cfcfcf"/>
+      <text x="22" y="122" font-weight="600">2 · ¿Seguridad acepta el arte de marketing</text>
+      <text x="22" y="138" font-weight="600">en Google Cloud?</text>
+      <rect x="10" y="190" width="340" height="52" rx="8" fill="#f5f5f5" stroke="#cfcfcf"/>
+      <text x="22" y="212" font-weight="600">3 · ¿Acepta lectura por URL en Azure,</text>
+      <text x="22" y="228" font-weight="600">con nombres no adivinables?</text>
+      <rect x="10" y="280" width="340" height="52" rx="8" fill="#f5f5f5" stroke="#cfcfcf"/>
+      <text x="22" y="302" font-weight="600">4 · ¿Se puede usar Firebase solo como señal,</text>
+      <text x="22" y="318" font-weight="600">sin datos?</text>
+    </g>
+    <g font-size="10.5">
+      <rect x="440" y="10" width="270" height="52" rx="8" fill="#fff" stroke="#cfcfcf"/>
+      <text x="452" y="32" font-weight="600">D · Sin aviso en vivo</text>
+      <text x="452" y="48" font-size="9" fill="#666">catálogo consultado al abrir la app</text>
+      <rect x="440" y="100" width="270" height="52" rx="8" fill="#e8f1fc" stroke="#257de0" stroke-width="1.5"/>
+      <text x="452" y="122" font-weight="600">A1 · Todo Firebase  ·  probado</text>
+      <text x="452" y="138" font-size="9" fill="#444">A2 si se quiere evitar Firestore</text>
+      <rect x="440" y="190" width="270" height="52" rx="8" fill="#e8f1fc" stroke="#257de0" stroke-width="1.5"/>
+      <text x="452" y="212" font-weight="600">H1 · Híbrido  ·  probado</text>
+      <text x="452" y="228" font-size="9" fill="#444">H2 (con CDN) desde ~10.000 concurrentes</text>
+      <rect x="440" y="280" width="270" height="52" rx="8" fill="#fff" stroke="#cfcfcf"/>
+      <text x="452" y="302" font-weight="600">B · Front Door Premium + Blob privado</text>
+      <text x="452" y="318" font-size="9" fill="#666">aviso con Remote Config</text>
+      <rect x="10" y="352" width="340" height="34" rx="8" fill="#fff" stroke="#cfcfcf"/>
+      <text x="22" y="374" font-weight="600">C · Todo Azure <tspan font-weight="400" font-size="9" fill="#666">(aviso propio con Web PubSub)</tspan></text>
+    </g>
+    <g stroke="#9a9a9a" stroke-width="1.5" fill="none">
+      <line x1="350" y1="36" x2="436" y2="36" marker-end="url(#d)"/>
+      <line x1="350" y1="126" x2="436" y2="126" marker-end="url(#d)"/>
+      <line x1="350" y1="216" x2="436" y2="216" marker-end="url(#d)"/>
+      <line x1="350" y1="306" x2="436" y2="306" marker-end="url(#d)"/>
+      <line x1="180" y1="62" x2="180" y2="96" marker-end="url(#d)"/>
+      <line x1="180" y1="152" x2="180" y2="186" marker-end="url(#d)"/>
+      <line x1="180" y1="242" x2="180" y2="276" marker-end="url(#d)"/>
+      <line x1="180" y1="332" x2="180" y2="348" marker-end="url(#d)"/>
+    </g>
+    <g font-size="9.5" font-weight="600" fill="#444">
+      <text x="393" y="30" text-anchor="middle">No</text>
+      <text x="393" y="120" text-anchor="middle">Sí</text>
+      <text x="393" y="210" text-anchor="middle">Sí</text>
+      <text x="393" y="300" text-anchor="middle">Sí</text>
+      <text x="188" y="83">Sí</text>
+      <text x="188" y="173">No</text>
+      <text x="188" y="263">No</text>
+      <text x="188" y="345">No</text>
+    </g>
+  </svg>
+  <p class="caption" style="margin-bottom:0">En azul, los escenarios probados en la PoC. La pregunta 2 es la que el documento original deja abierta para Seguridad y Cumplimiento.</p>
+</div>
+
+<div class="figure">
+  <div class="ttl">Costo mensual estimado por escenario con 1.000 usuarios concurrentes (US$, rango)</div>
+  <svg viewBox="0 0 720 300" width="100%" role="img" aria-label="Costo mensual por escenario">
+    <g stroke="#ececec">
+      <line x1="250" y1="8" x2="250" y2="270"/><line x1="320" y1="8" x2="320" y2="270"/><line x1="390" y1="8" x2="390" y2="270"/><line x1="460" y1="8" x2="460" y2="270"/><line x1="530" y1="8" x2="530" y2="270"/><line x1="600" y1="8" x2="600" y2="270"/><line x1="670" y1="8" x2="670" y2="270"/>
+    </g>
+    <g font-size="9" fill="#666" text-anchor="middle">
+      <text x="250" y="286">0</text><text x="320" y="286">100</text><text x="390" y="286">200</text><text x="460" y="286">300</text><text x="530" y="286">400</text><text x="600" y="286">500</text><text x="670" y="286">600</text>
+    </g>
+    <g font-size="10" fill="#191919">
+      <text x="0" y="24" font-weight="600">A1 · Todo Firebase</text><text x="0" y="37" font-size="8.5" fill="#666">probado</text>
+      <text x="0" y="61" font-weight="600">A2 · Firebase sin Firestore</text><text x="0" y="74" font-size="8.5" fill="#666">diseñado</text>
+      <text x="0" y="98" font-weight="600">H1 · Híbrido</text><text x="0" y="111" font-size="8.5" fill="#666">probado</text>
+      <text x="0" y="135" font-weight="600">H2 · Híbrido con CDN</text><text x="0" y="148" font-size="8.5" fill="#666">diseñado</text>
+      <text x="0" y="172" font-weight="600">B · Front Door Premium</text><text x="0" y="185" font-size="8.5" fill="#666">parcial</text>
+      <text x="0" y="209" font-weight="600">C · Todo Azure</text><text x="0" y="222" font-size="8.5" fill="#666">no evaluado</text>
+      <text x="0" y="246" font-weight="600">D · Sin aviso en vivo</text><text x="0" y="259" font-size="8.5" fill="#666">trivial</text>
+    </g>
+    <g fill="#257de0">
+      <rect x="320" y="15" width="42" height="16" rx="4"/>
+      <rect x="302.5" y="52" width="24.5" height="16" rx="4"/>
+      <rect x="302.5" y="89" width="42" height="16" rx="4"/>
+      <rect x="337.5" y="126" width="45.5" height="16" rx="4"/>
+      <rect x="530" y="163" width="35" height="16" rx="4"/>
+      <rect x="390" y="200" width="35" height="16" rx="4"/>
+      <rect x="302.5" y="237" width="38.5" height="16" rx="4"/>
+    </g>
+    <line x1="425" y1="208" x2="635" y2="208" stroke="#257de0" stroke-width="2" stroke-dasharray="4 3"/>
+    <g font-size="10" font-weight="600" fill="#191919">
+      <text x="368" y="27">100–160</text>
+      <text x="333" y="64">75–110</text>
+      <text x="350" y="101">75–135</text>
+      <text x="389" y="138">125–190</text>
+      <text x="571" y="175">400–450</text>
+      <text x="641" y="212">200–550</text>
+      <text x="347" y="249">75–130</text>
+    </g>
+  </svg>
+</div>
+<p class="caption">Cada barra va del mínimo al máximo estimado. En C, la parte punteada es el costo con Front Door Premium (almacenamiento privado). Lo que separa a B y C del resto no es el aviso sino el costo base de Front Door Premium. A esta escala las diferencias entre A1, A2, H1 y D son pequeñas; pesan más el gobierno de los datos y el esfuerzo de operación.</p>
+
+<h3>Pros y contras de cada escenario</h3>
+<div class="two">
+  <div class="box sc">
+    <h3>A1 · Todo Firebase <span class="tag">probado</span></h3>
+    <p class="small">Firestore guarda el catálogo y avisa; Cloud Storage para Firebase guarda las imágenes. Es la Opción A del documento.</p>
+    <ul class="pro">
+      <li>Un proveedor, una consola y una factura.</li>
+      <li>Aviso en ~100 ms por producto: nuevo, cambiado o retirado.</li>
+      <li>Caché sin conexión del catálogo incluido en el SDK.</li>
+      <li>Publicación más rápida medida: ~1,5 s.</li>
+      <li>Reglas de seguridad y App Check en el mismo sistema.</li>
+    </ul>
+    <ul class="con">
+      <li>Imágenes y catálogo en Google Cloud.</li>
+      <li>Exige el plan Blaze.</li>
+      <li>Sin CDN por defecto: transferencia a ~US$ 0,12 por GB.</li>
+      <li>Imágenes legibles por URL; App Check en web cobra por verificación.</li>
+    </ul>
+    <p class="small"><b>Elegir si</b> Seguridad acepta el arte de marketing en Google Cloud.</p>
+  </div>
+  <div class="box sc">
+    <h3>A2 · Firebase sin Firestore <span class="tag">diseñado</span></h3>
+    <p class="small">Las imágenes y un <code>catalog.json</code> viven en Cloud Storage; Remote Config en tiempo real avisa la versión. La PoC ya publica la señal <code>catalog_version</code>.</p>
+    <ul class="pro">
+      <li>Remote Config no tiene costo, tampoco en tiempo real.</li>
+      <li>No hay lecturas facturadas por apertura.</li>
+      <li>Mismo modelo que la Opción B: deja preparado un cambio a Azure.</li>
+    </ul>
+    <ul class="con">
+      <li>Cada cambio descarga el catálogo completo.</li>
+      <li>Remote Config se pausa en segundo plano: hace falta un fetch al abrir.</li>
+      <li>El caché sin conexión del catálogo hay que programarlo.</li>
+      <li>La auditoría necesita otra base de datos.</li>
+      <li>Dos piezas (versión y archivo) que deben quedar consistentes.</li>
+    </ul>
+    <p class="small"><b>Elegir si</b> se quiere el menor costo por apertura o un camino directo a B.</p>
+  </div>
+</div>
+<div class="two">
+  <div class="box sc">
+    <h3>H1 · Híbrido <span class="tag">probado</span></h3>
+    <p class="small">Firestore guarda el catálogo y avisa; Azure Blob guarda las imágenes con lectura por URL. Es la tercera opción que agregó la PoC.</p>
+    <ul class="pro">
+      <li>El contenido vive en Azure, bajo el gobierno actual.</li>
+      <li>Mismo aviso y caché que A1.</li>
+      <li>100 GB de salida al mes sin costo en Azure.</li>
+      <li>Acceso solo con identidad de Entra ID, sin claves compartidas.</li>
+      <li>Se cambia de A1 a H1 sin tocar las apps (probado).</li>
+    </ul>
+    <ul class="con">
+      <li>Dos nubes, dos facturas y dos equipos.</li>
+      <li>Catálogo y aviso siguen en Google Cloud.</li>
+      <li>Publicación más lenta medida: 2,5–2,9 s.</li>
+      <li>Lectura pública por URL; App Check no protege el Blob.</li>
+    </ul>
+    <p class="small"><b>Elegir si</b> Seguridad exige Azure para el contenido y acepta lectura por URL.</p>
+  </div>
+  <div class="box sc">
+    <h3>H2 · Híbrido con CDN <span class="tag">diseñado</span></h3>
+    <p class="small">H1 con Azure Front Door Standard delante del Blob.</p>
+    <ul class="pro">
+      <li>Caché en el borde: primera descarga más rápida y menos tráfico al origen.</li>
+      <li>Dominio propio del banco para las imágenes.</li>
+      <li>WAF con reglas personalizadas.</li>
+      <li>No hace falta purgar el caché: los nombres son inmutables.</li>
+    </ul>
+    <ul class="con">
+      <li>US$ 35 al mes de base, más transferencia y solicitudes.</li>
+      <li>El Blob sigue con acceso público: Standard no tiene Private Link.</li>
+      <li>Una pieza más para operar.</li>
+    </ul>
+    <p class="small"><b>Elegir si</b> H1 llega a ~10.000 concurrentes o se quiere dominio propio.</p>
+  </div>
+</div>
+<div class="two">
+  <div class="box sc">
+    <h3>B · Front Door Premium + Blob privado <span class="tag">parcial</span></h3>
+    <p class="small">Blob sin acceso público, alcanzado por Private Link; <code>catalog.json</code> en Blob y señal en Remote Config. Es la Opción B del documento.</p>
+    <ul class="pro">
+      <li>Almacenamiento sin acceso desde internet.</li>
+      <li>WAF administrado y protección contra bots.</li>
+      <li>Imágenes y catálogo en Azure; Firebase solo lleva un número de versión.</li>
+    </ul>
+    <ul class="con">
+      <li>US$ 330 al mes de base: más que todo lo demás junto a esta escala.</li>
+      <li>Aprobar el private endpoint; mayor esfuerzo de implementación.</li>
+      <li>Remote Config se pausa en segundo plano; cada cambio baja el catálogo completo.</li>
+      <li>Sigue habiendo dos proveedores.</li>
+    </ul>
+    <p class="small"><b>Elegir si</b> Seguridad exige almacenamiento privado.</p>
+  </div>
+  <div class="box sc">
+    <h3>C · Todo Azure <span class="tag">no evaluado</span></h3>
+    <p class="small">Blob y Front Door para el contenido; Azure Web PubSub (WebSocket) reemplaza el aviso de Firebase.</p>
+    <ul class="pro">
+      <li>Un solo proveedor, bajo Entra ID y el gobierno actual.</li>
+      <li>Sin dependencia de Google.</li>
+      <li>WebSocket estándar en web y móvil.</li>
+    </ul>
+    <ul class="con">
+      <li>Hay que construir lo que Firestore trae: reconexión, puesta al día y caché sin conexión.</li>
+      <li>Cada app pide un token de conexión al backend: el backend entra en el camino de lectura y escala con los usuarios.</li>
+      <li>Web PubSub se cobra por cada 1.000 conexiones: crece en proporción a los usuarios.</li>
+      <li>Sin equivalente directo a App Check; requiere una PoC nueva.</li>
+    </ul>
+    <p class="small"><b>Elegir si</b> la política exige no usar ningún servicio de Google.</p>
+  </div>
+</div>
+<div class="two">
+  <div class="box sc">
+    <h3>D · Sin aviso en vivo <span class="tag">trivial</span></h3>
+    <p class="small">La app pide un <code>catalog.json</code> al abrirse, con ETag, desde Cloud Storage, Blob o un CDN.</p>
+    <ul class="pro">
+      <li>Lo más simple, con cualquier proveedor y sin conexiones abiertas.</li>
+      <li>Con CDN y ETag, una consulta sin cambios cuesta casi nada.</li>
+      <li>Como las fotos cambian poco, la mayoría ve el cambio en la siguiente apertura.</li>
+    </ul>
+    <ul class="con">
+      <li>No cumple el requisito de push: con la app abierta no se ve el cambio.</li>
+      <li>Un retiro urgente (por ejemplo, legal) no se refleja hasta reabrir.</li>
+      <li>Si se compensa con polling, gasta batería y datos; con Firestore, polling cada 60 s cuesta ~US$ 310 al mes.</li>
+    </ul>
+    <p class="small"><b>Elegir si</b> el negocio acepta ver los cambios en la próxima apertura.</p>
+  </div>
+  <div class="box sc">
+    <h3>Complementos para cualquier escenario</h3>
+    <ul>
+      <li><b>CDN:</b> Cloud CDN para A1 y A2; Front Door para H1. Conviene desde ~10.000 concurrentes.</li>
+      <li><b>Firebase Cloud Messaging:</b> avisa con la app cerrada o en segundo plano, sin costo. Pide permiso de notificaciones y la entrega no está garantizada; para fotos no hace falta.</li>
+      <li><b>Catálogo en un documento</b> (A1, H1): Firestore baja de ~US$ 51 a ~US$ 3 al mes.</li>
+      <li><b>App Check exigido:</b> protege Firestore (A1, H1) y Cloud Storage (A1, A2); en web conviene un token largo para controlar el costo.</li>
+    </ul>
+  </div>
+</div>
 
 <div class="two">
   <div class="box">
-    <h3>Ventajas del diseño (todas las opciones)</h3>
+    <h3>Ventajas comunes del diseño con aviso en vivo (A1, A2, H1, H2, B)</h3>
     <ul class="pro">
       <li>Cambios visibles en ~100 ms sin polling: menos batería, datos y servidores.</li>
       <li>El backend solo recibe publicaciones: leer no lo carga, sin importar cuántos usuarios haya.</li>
@@ -271,6 +514,66 @@
   </div>
 </div>
 
+<h2 class="pb">Caso de uso: Cloud Storage para Firebase</h2>
+<p>Cloud Storage para Firebase es un bucket de Google Cloud Storage con las herramientas de Firebase encima: SDK para las apps, reglas de seguridad por ruta y App Check. Guarda las imágenes en A1 y A2, y es el almacenamiento que quedó activo al cierre de la PoC.</p>
+
+<h3>Cómo se usó en la PoC</h3>
+<table>
+  <tr><th style="width:18%">Aspecto</th><th>Qué se hizo y qué resultó</th></tr>
+  <tr><td>Bucket</td><td><code>poc-tarjetas-naty.firebasestorage.app</code> en <code>us-central1</code>, una de las regiones con descarga sin costo. Activarlo exigió el plan Blaze. En <code>us-east1</code> la consola dio un error al crearlo.</td></tr>
+  <tr><td>Escritura</td><td>Solo el backend, con la cuenta de servicio. Cada imagen se guarda como <code>cards/&lt;producto&gt;/vN-&lt;huella&gt;.webp</code> con la condición «solo si no existe»: nunca se sobrescribe.</td></tr>
+  <tr><td>Lectura</td><td><code>storage.rules</code> permite leer <code>cards/</code> y niega toda escritura desde los clientes. <code>check:rules</code>: 8 de 8 verificaciones, incluidos subir desde un cliente y escribir fuera de <code>cards/</code>.</td></tr>
+  <tr><td>Caché</td><td><code>Cache-Control: public, max-age=31536000, immutable</code>: cada dispositivo descarga cada versión una sola vez.</td></tr>
+  <tr><td>CORS</td><td>Solo GET y HEAD, con <code>npm run setup:cors</code>. Lo necesita Flutter en web; las apps nativas no.</td></tr>
+  <tr><td>Migración</td><td>Las 3 tarjetas pasaron de Azure Blob a Firebase con <code>npm run migrate:images</code>. Las apps recibieron las URLs nuevas en vivo, sin cambios de código.</td></tr>
+  <tr><td>Rendimiento</td><td>Publicación completa en ~1,5 s, frente a 2,5–2,9 s con Azure Blob en las mismas pruebas.</td></tr>
+</table>
+
+<h3>Cuatro formas de servir las imágenes</h3>
+<table>
+  <tr><th style="width:20%">Modo</th><th style="width:24%">Cómo funciona</th><th style="width:26%">Pros</th><th>Contras</th></tr>
+  <tr><td><b>1 · URL pública por reglas</b> (el de la PoC)</td><td>La regla permite leer <code>cards/</code>; la app usa la URL guardada en el catálogo.</td><td>Simple. Aprovecha el caché del navegador y de la app. Funciona igual en web, Flutter y nativo.</td><td>Quien tenga la URL ve la imagen (por eso los nombres no adivinables). App Check no protege esa descarga.</td></tr>
+  <tr><td><b>2 · SDK con App Check exigido</b></td><td>La app descarga con el SDK de Storage, que adjunta el token de App Check.</td><td>Solo la app oficial lee las imágenes.</td><td>Más código y sin el caché HTTP simple. En web suma verificaciones de reCAPTCHA. Al exigirlo, las descargas por URL simple dejarían de funcionar (a validar).</td></tr>
+  <tr><td><b>3 · Con Cloud CDN</b></td><td>Un balanceador de Google Cloud usa el bucket como origen y cachea en el borde.</td><td>Primera descarga más rápida y transferencia más barata a gran escala.</td><td>Costo base del balanceador. Se configura en Google Cloud, fuera de la consola de Firebase.</td></tr>
+  <tr><td><b>4 · URLs firmadas</b></td><td>El backend genera una URL temporal por imagen.</td><td>Bucket privado sin necesidad de CDN.</td><td>El backend entra en el camino de lectura y las URLs vencen, lo que rompe el caché largo.</td></tr>
+</table>
+
+<h3>Costos de Cloud Storage para Firebase</h3>
+<p>Con el plan Blaze se mantiene la cuota sin costo: 5 GB almacenados y 1 GB de descarga al día en <code>us-central1</code>, <code>us-east1</code> y <code>us-west1</code>. Después se paga del orden de US$ 0,02–0,026 por GB almacenado al mes y ~US$ 0,12 por GB descargado. El catálogo de tarjetas, incluso con todas sus versiones, ocupa menos de 1 GB: <b>el almacenamiento no cuesta nada; lo que se paga es la descarga</b>.</p>
+<table>
+  <tr><th>Usuarios concurrentes</th><th class="num">Descarga al mes</th><th class="num">Sin CDN (US$ / mes)</th><th>Recomendación</th></tr>
+  <tr><td>1.000</td><td class="num">~480 GB</td><td class="num">~55</td><td>Modo 1, sin CDN</td></tr>
+  <tr><td>10.000</td><td class="num">~4,8 TB</td><td class="num">~575</td><td>Evaluar Cloud CDN</td></tr>
+  <tr><td>100.000</td><td class="num">~48 TB</td><td class="num">~4.000–5.800</td><td>Cloud CDN</td></tr>
+</table>
+
+<div class="two">
+  <div class="box">
+    <h3>Ventajas</h3>
+    <ul class="pro">
+      <li>Mismo SDK, consola y facturación que el resto de Firebase.</li>
+      <li>Reglas por ruta, probadas en la PoC, y App Check si se exige.</li>
+      <li>Escritura condicional (nunca sobrescribe) y caché inmutable.</li>
+      <li>La cuota sin costo cubre el almacenamiento de producción.</li>
+      <li>Cambiar desde o hacia Azure no toca las apps.</li>
+      <li>Sirve para otros archivos de campaña (video, audio, PDF) con las mismas reglas.</li>
+    </ul>
+  </div>
+  <div class="box">
+    <h3>Desventajas</h3>
+    <ul class="con">
+      <li>Exige el plan Blaze y la aprobación de Finanzas.</li>
+      <li>Los archivos quedan en Google Cloud.</li>
+      <li>Sin CDN por defecto: a gran escala la transferencia es el costo principal.</li>
+      <li>Lectura pública por URL, salvo con los modos 2 o 4.</li>
+      <li>La cuota sin costo depende de la región.</li>
+      <li>CORS y CDN se configuran fuera de la consola de Firebase.</li>
+    </ul>
+  </div>
+</div>
+
+<div class="callout"><b>Uso recomendado.</b> Para arte de marketing: modo 1 con nombres no adivinables, como en la PoC. Agregar Cloud CDN desde ~10.000 concurrentes. Pasar al modo 2 solo si Seguridad exige que únicamente la app oficial pueda ver las imágenes.</div>
+
 <h2 class="pb">Costos</h2>
 <h3>Supuestos</h3>
 <p>Estos números son <b>estimaciones</b> para dimensionar, no una cotización. Se recalculan con los datos reales, que el documento original lista como pendientes: cantidad de productos y usuarios activos por canal.</p>
@@ -284,7 +587,7 @@
   <tr><td>Precios de referencia (dic 2026)</td><td>Firestore US$ 0,03–0,06 por 100.000 lecturas, con 50.000 lecturas al día sin costo. Cloud Storage: 1 GB al día de descarga sin costo y luego ~US$ 0,12 por GB. reCAPTCHA: 10.000 verificaciones al mes sin costo, luego US$ 8 hasta 100.000 y US$ 1 por cada 1.000 adicionales.</td></tr>
 </table>
 
-<h3>Costo mensual por componente con 1.000 usuarios concurrentes (Opción A)</h3>
+<h3>Costo mensual por componente con 1.000 usuarios concurrentes (escenario A1)</h3>
 <table>
   <tr><th style="width:26%">Componente</th><th>Qué se cobra</th><th class="num" style="width:18%">US$ / mes</th></tr>
   <tr><td>Firestore (catálogo)</td><td>Cada apertura lee los 20 documentos; los avisos en vivo cuestan 1 lectura por usuario conectado y por cambio.</td><td class="num">25–51</td></tr>
@@ -400,7 +703,8 @@
 
 <h2>Próximos pasos y decisiones abiertas</h2>
 <ul class="check">
-  <li><b>Seguridad y Cumplimiento:</b> ¿pueden las imágenes de marketing vivir en Google Cloud y ser legibles por URL? Define A, híbrido o B.</li>
+  <li><b>Seguridad y Cumplimiento:</b> ¿pueden las imágenes de marketing vivir en Google Cloud y ser legibles por URL? Con el árbol de decisión, define A1, H1, B o C.</li>
+  <li><b>Negocio:</b> ¿basta con ver los cambios en la próxima apertura? Si la respuesta es sí, el escenario D es el más simple.</li>
   <li><b>Datos reales:</b> productos y usuarios activos por canal, para reemplazar los supuestos de costo.</li>
   <li><b>Finanzas o Compras:</b> aprobar el plan Blaze con alerta de presupuesto (ya activado en el proyecto de pruebas).</li>
   <li><b>Optimizar antes de escalar:</b> catálogo en un documento y App Check nativo o con token largo en web.</li>
