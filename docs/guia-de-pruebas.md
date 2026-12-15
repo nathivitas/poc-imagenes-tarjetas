@@ -18,6 +18,7 @@ En los tres casos: las imágenes viven aparte (privadas, versionadas, livianas),
 - [6. Paso a paso desde el repositorio](#6-paso-a-paso-desde-el-repositorio)
 - [7. Resultados medidos](#7-resultados-medidos)
 - [8. Cambiar el modo por defecto](#8-cambiar-el-modo-por-defecto)
+- [9. Prueba de la app Flutter en Android (emulador)](#9-prueba-de-la-app-flutter-en-android-emulador)
 
 ---
 
@@ -252,7 +253,7 @@ Medido el 15 dic 2026 con dos perfiles de navegador vacíos, uno por modo, contr
 - borra las versiones que ya no están en el catálogo, y los temporales de escrituras interrumpidas;
 - rechaza rutas que saldrían de la carpeta (`../`).
 
-Las pruebas corren en la máquina virtual de Dart, la misma base que en iOS y Android. Falta probarla en un teléfono o un simulador (en este equipo no hay ninguno configurado). En la pantalla, **Imágenes: red · disco** muestra cuántas se bajaron y cuántas salieron del disco.
+Las pruebas corren en la máquina virtual de Dart, la misma base que en iOS y Android. **Además se probó en un emulador de Android**, de punta a punta: ver [sección 9](#9-prueba-de-la-app-flutter-en-android-emulador). En iOS falta (Xcode no está instalado en el equipo de pruebas). En la pantalla, **Imágenes: red · disco** muestra cuántas se bajaron y cuántas salieron del disco.
 
 ---
 
@@ -388,3 +389,145 @@ az containerapp update -g rg-poc-tarjetas -n poc-tarjetas-azure --set-env-vars C
 ```
 
 Requisitos de `remoteconfig`: `REMOTE_CONFIG_ENABLED=true` (lo está en los dos despliegues). La app Flutter usa el documento único aunque el modo sea `remoteconfig`: en esta PoC, Remote Config se implementó solo en la app web.
+
+---
+
+## 9. Prueba de la app Flutter en Android (emulador)
+
+Prueba de punta a punta de la app Flutter **compilada para Android** (APK de depuración), en un emulador, contra Firebase real. Objetivo: confirmar en Android lo mismo que en web (catálogo en vivo sin polling, imágenes privadas, caché) más lo propio del móvil: **imágenes guardadas en disco**, **apertura sin conexión** y **borrado de versiones viejas**.
+
+**Resultado: funciona.** Catálogo en vivo, imágenes en disco, apertura en modo avión, puesta al día al reconectar, retiro y reactivación en vivo, y versiones viejas borradas. Contra el backend desplegado las imágenes se rechazan, como corresponde, porque la app de Android todavía no tiene App Check (ver [9.7](#97-pendiente-para-producción-en-android)).
+
+### 9.1 Entorno
+
+| | |
+|---|---|
+| Fecha | 15 dic 2026 |
+| Equipo | Mac mini con Apple Silicon (arm64), macOS 27.3 |
+| Emulador | `poc_pixel`: Pixel 7, **Android 16 (API 36)**, imagen `system-images;android-36;google_apis;arm64-v8a`, sin ventana (`-no-window`) |
+| Flutter | 3.50.1 (stable) · JDK 17 (Homebrew `openjdk@17`) · Gradle con NDK y CMake que instala solo la primera vez |
+| App | `com.poc.tarjetas.tarjetas_app`, APK de depuración `arm64`, modo `document` (documento único) |
+| Firebase | Proyecto real. Se usan las opciones de la **app web registrada** (todavía no hay una app de Android registrada): Firestore funciona igual |
+| Backend | Local, en la Mac, puerto 3100, con `IMAGE_APPCHECK=monitor`. El emulador lo ve como `http://10.0.2.2:3100` |
+| Almacén | Cloud Storage para Firebase (privado, URL firmadas de 10 min) |
+
+**Por qué un backend local con App Check en monitoreo:** los backends desplegados exigen App Check (`enforce`). En Android, App Check usa Play Integrity, que un emulador no supera y que requiere registrar la app de Android en Firebase. La app de Android todavía no lo tiene, así que contra los backends desplegados las imágenes se rechazan (probado en [9.5](#95-contra-el-backend-desplegado-app-check-exigido)). Para probar todo lo demás se usó el backend local en monitoreo, que registra las solicitudes sin token pero no las bloquea.
+
+### 9.2 Preparar el equipo (una sola vez, macOS)
+
+```bash
+# 1. Herramientas de Android (sin Android Studio) y JDK 17
+brew install --cask android-commandlinetools
+brew install openjdk@17
+export JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
+SDK=~/Library/Android/sdk
+SDKM=/opt/homebrew/share/android-commandlinetools/cmdline-tools/latest/bin/sdkmanager
+
+# 2. SDK: plataforma, herramientas, emulador e imagen arm64 (unos GB)
+yes | $SDKM --sdk_root=$SDK --licenses
+$SDKM --sdk_root=$SDK "cmdline-tools;latest" "platform-tools" "emulator" \
+  "platforms;android-36" "build-tools;36.0.0" "system-images;android-36;google_apis;arm64-v8a"
+
+# 3. Que Flutter los encuentre
+flutter config --android-sdk $SDK --jdk-dir $JAVA_HOME
+flutter doctor            # «Android toolchain» en verde
+
+# 4. Crear y arrancar el emulador
+echo no | $SDK/cmdline-tools/latest/bin/avdmanager create avd -n poc_pixel \
+  -k "system-images;android-36;google_apis;arm64-v8a" -d pixel_7
+$SDK/emulator/emulator -avd poc_pixel -no-snapshot -no-boot-anim &   # agrega -no-window si no quieres verlo
+$SDK/platform-tools/adb wait-for-device
+```
+
+En Windows: instalar Android Studio (trae el SDK, el JDK y el administrador de emuladores), crear un dispositivo virtual desde *Device Manager* y seguir desde el paso siguiente.
+
+### 9.3 Compilar, instalar y abrir
+
+```bash
+# Backend local para el emulador (otra terminal, desde la raíz del proyecto)
+PORT=3100 IMAGE_APPCHECK=monitor npm start
+
+# Configuración de la app apuntando al backend local visto desde el emulador
+npm run mobile:config -- --backend http://10.0.2.2:3100
+
+# Compilar e instalar (la primera vez ~6 minutos: Gradle baja el NDK y CMake; después ~10 s)
+cd mobile
+flutter build apk --debug --target-platform android-arm64 --dart-define-from-file=config.json
+adb install -r build/app/outputs/flutter-apk/app-debug.apk
+adb shell am start -n com.poc.tarjetas.tarjetas_app/.MainActivity
+
+# O, en un solo paso y con recarga en caliente:
+flutter run -d emulator-5554 --dart-define-from-file=config.json
+```
+
+Para publicar, retirar y reactivar desde la terminal (en lugar del portal):
+
+```bash
+export ACCESS_TOKEN=$(az account get-access-token --scope "api://<ENTRA_CLIENT_ID>/access_as_user" --query accessToken -o tsv)
+npm run publish -- tarjeta-oro --demo --url http://localhost:3100
+npm run publish -- tarjeta-platinum --retire --url http://localhost:3100
+npm run publish -- tarjeta-platinum --reactivate --url http://localhost:3100
+```
+
+Comandos útiles durante la prueba:
+
+| Para | Comando |
+|---|---|
+| Ver las imágenes guardadas en disco | `adb shell run-as com.poc.tarjetas.tarjetas_app ls -l files/card-images` |
+| Modo avión (sin conexión) | `adb shell cmd connectivity airplane-mode enable` · `disable` |
+| Cerrar y reabrir la app | `adb shell am force-stop com.poc.tarjetas.tarjetas_app` y luego `am start …` |
+| Empezar de cero (borra datos y caché) | `adb shell pm clear com.poc.tarjetas.tarjetas_app` |
+| Captura de pantalla | `adb exec-out screencap -p > captura.png` |
+
+### 9.4 Qué se probó y qué pasó
+
+En pantalla, **Imágenes: red · disco** cuenta cuántas imágenes se bajaron de la red y cuántas salieron del disco en esta apertura. **Último aviso** es el tiempo desde que Firestore confirmó el cambio hasta que llegó a la app.
+
+> **Sobre «Último aviso» en el emulador:** el reloj del emulador iba **394 ms atrasado** respecto del de la Mac (medido tres veces con `adb shell date`; la Mac coincide con los servidores de Google). Por eso en las capturas aparecen valores negativos (−240 ms, −278 ms): el aviso llegó antes, según el reloj atrasado, de la hora del servidor. Sumando la diferencia, el aviso tardó **~0,15 s** al publicar y **~0,12 s** al retirar, lo mismo que en web. En un teléfono real, sincronizado por la red, no pasa.
+
+| # | Paso | Qué se ve en la app | Disco (`files/card-images`) | Resultado |
+|---|---|---|---|---|
+| 1 | **Primera apertura** con los datos borrados (`pm clear`) | «en vivo», 2 tarjetas en Persona, «catálogo inicial: 3 productos · 1 documento · servidor». Imágenes: **2 · 0** (2 de la red) | `cards__tarjeta-oro__v30-….png` (99 KB) y `cards__tarjeta-platinum__v8-….webp` (25 KB) | ✅ Catálogo de Firestore; imágenes con URL firmada, guardadas en disco |
+| 2 | **Publicar Tarjeta Oro** (v31) con la app abierta | La tarjeta cambia sola. Avisos: 1. Último aviso: −240 ms (**~0,15 s** corregido). Imágenes: **3 · 0**. «caché de imágenes: 1 versión vieja borrada del disco» | v30 **borrada**; queda v31 (14 KB) y Platinum v8 | ✅ Aviso en vivo sin polling; solo se baja la versión nueva; la vieja se borra |
+| 3 | **Cerrar y reabrir** con conexión | «catálogo inicial … · caché». Imágenes: **0 · 2** | Sin cambios | ✅ Ninguna descarga: las dos imágenes salen del disco |
+| 4 | **Modo avión**, cerrar y reabrir | «**caché / sin conexión**», las 2 tarjetas con imagen, «catálogo inicial … · caché». Imágenes: **0 · 2** | Sin cambios | ✅ **Abre sin conexión** con catálogo (caché de Firestore) e imágenes (disco) |
+| 5 | **Publicar Oro (v32) en modo avión**, y 3 s después quitarlo | Pasa a «en vivo» sola; la tarjeta cambia a v32. Último aviso: 6149 ms desde la publicación (incluye los 3 s sin conexión). Imágenes: **1 · 2** | v31 **borrada**; queda v32 (57 KB) | ✅ Firestore se pone al día solo al reconectar, sin código propio |
+| 6 | **Retirar Tarjeta Platinum** | Desaparece en vivo. «tarjeta-platinum: retirado · −278 ms» (**~0,12 s** corregido) | Platinum v8 **se conserva** | ✅ Retiro en vivo. El archivo queda porque el producto sigue en el catálogo como retirado: si se reactiva, no hay que bajarlo |
+| 7 | **Reactivar Tarjeta Platinum** | Vuelve en vivo, con su imagen. «tarjeta-platinum: reactivado · −246 ms» (**~0,15 s** corregido). Imágenes sigue en **1 · 2**: no se bajó nada | Sin cambios | ✅ Reaparece al instante, sin descarga |
+| 8 | Misma app contra el **backend desplegado** (App Check exigido) | Catálogo en vivo («· servidor»), pero las tarjetas **sin imagen**. Imágenes: **0 · 0** | **Vacío** | ✅ Protección funcionando: sin App Check no hay URL firmada (401) |
+
+#### Capturas
+
+| 1 · Primera apertura | 2 · Publicar en vivo | 3 · Reabrir: desde disco | 4 · Modo avión |
+|---|---|---|---|
+| ![Primera apertura](img/android/01-primera-apertura.png) | ![Publicar en vivo](img/android/02-publicar-en-vivo.png) | ![Reabrir desde disco](img/android/03-reabrir-desde-disco.png) | ![Sin conexión](img/android/04-sin-conexion.png) |
+
+| 5 · Reconectar | 6 · Retirar Platinum | 7 · Reactivar | 8 · Backend desplegado |
+|---|---|---|---|
+| ![Reconectar](img/android/05-reconectar.png) | ![Retirar](img/android/06-retirar.png) | ![Reactivar](img/android/07-reactivar.png) | ![Backend desplegado](img/android/08-backend-desplegado.png) |
+
+### 9.5 Contra el backend desplegado (App Check exigido)
+
+Se compiló la misma app con `BACKEND_URL` del despliegue de Firebase en Container Apps y se abrió con los datos borrados (captura 8):
+
+- El **catálogo llega en vivo** desde Firestore (las reglas permiten leerlo; App Check de Firestore está en monitoreo).
+- **Ninguna imagen carga**: el backend responde 401 a `/images/url` porque la app de Android no envía token de App Check. No se guarda nada en disco.
+- Es el comportamiento buscado: hasta que la app de Android tenga App Check (Play Integrity), los backends desplegados no le entregan imágenes.
+
+### 9.6 Problemas encontrados en la prueba y corregidos
+
+| Problema | Causa | Corrección |
+|---|---|---|
+| El panel de eventos se desbordaba 32 px en un teléfono («BOTTOM OVERFLOWED BY 32 PIXELS») y tapaba el registro ([captura](img/android/00-antes-panel-desbordado.png)) | La fila nueva **Imágenes: red · disco** no entraba en el alto fijo del panel en pantallas angostas | Panel de 260 a 340 px en pantallas angostas (`mobile/lib/main.dart`) |
+| La versión de producción no habría tenido acceso a Internet | El manifiesto principal de Android no declaraba el permiso `INTERNET` (solo lo tenía el de depuración, que agrega Flutter) | Permiso agregado en `android/app/src/main/AndroidManifest.xml` |
+| El emulador no podía hablar con el backend local por `http` | Android bloquea `http` sin cifrar desde la versión 9 | `usesCleartextTraffic` **solo en depuración** (`android/app/src/debug/AndroidManifest.xml`); producción sigue solo con `https` |
+
+### 9.7 Pendiente para producción en Android
+
+1. **Registrar la app de Android en Firebase** (`flutterfire configure`) y usar sus opciones en lugar de las de la app web.
+2. **App Check con Play Integrity** en la app de Android (y el proveedor de depuración, con su token registrado en la consola, para emuladores y pruebas). Sin esto, los backends desplegados no le entregan imágenes (9.5).
+3. **Probar en un teléfono real** y medir con el reloj sincronizado por la red.
+4. **iOS:** lo mismo con App Attest; requiere Xcode completo y CocoaPods (no están en el equipo de pruebas).
+
+La caché en disco y la apertura sin conexión ya están implementadas y probadas; no dependen de estos pasos.
+

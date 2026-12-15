@@ -170,6 +170,8 @@ flutter pub get
 flutter run -d web-server --web-port 5050 --dart-define-from-file=config.json
 ```
 
+**En Android:** la app se probó en un emulador (Android 16), de punta a punta: catálogo en vivo, imágenes guardadas en disco, apertura en modo avión, puesta al día al reconectar y borrado de versiones viejas. Preparación del equipo, comandos, capturas y resultados en la [guía de pruebas, sección 9](docs/guia-de-pruebas.md#9-prueba-de-la-app-flutter-en-android-emulador). Para producción falta registrar la app de Android en Firebase y App Check con Play Integrity.
+
 Cuando aparece `Flutter run key commands`, abre http://localhost:5050 en el navegador (sirve cualquiera, no solo Chrome). Publica desde el portal y la tarjeta cambia en vivo, igual que en la app web. Para detenerla: `q` en esa ventana de PowerShell.
 
 > Usa `-d web-server` y no `-d chrome`: con `-d chrome`, Flutter abre su propia ventana de Chrome y se detiene en cuanto esa ventana se cierra. Con `-d web-server` la app sigue servida aunque cierres pestañas o ventanas; basta con volver a abrir la URL. Después de cambiar código, pulsa `r` en PowerShell y recarga la pestaña.

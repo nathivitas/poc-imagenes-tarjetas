@@ -237,6 +237,19 @@
   td.c, th.c { text-align: center; }
   .sc h3 .tag { white-space: nowrap; }
   .matrix td, .matrix th { padding-top: 3pt; padding-bottom: 3pt; }
+
+  .sc svg { margin: 2pt 0 4pt; }
+  .meta .tag b { color: var(--ink); }
+  .stack td:first-child { font-weight: 600; white-space: nowrap; }
+  .cost-tag { float: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .callout.az { border-color: #0078d4; background: #e8f1fc; }
+  .callout.goog { border-color: #e8710a; background: #fdeee6; }
+  .kpi .v { font-weight: 600; font-size: 16pt; line-height: 1.1; }
+  h3 { font-weight: 600; font-size: 11pt; line-height: 1.3; }
+  .callout.ok-box { border-color: var(--good); background: #e9f5ec; }
+  td.c, th.c { text-align: center; }
+  .sc h3 .tag { white-space: nowrap; }
+  .matrix td, .matrix th { padding-top: 3pt; padding-bottom: 3pt; }
 </style>
 </head>
 <body>
@@ -741,7 +754,7 @@
   <tr><td>2</td><td>Pasar de v1 a v2</td><td class="ok">Cumplido</td><td>Cada versión tiene su ruta inmutable; la app descarga solo la nueva. La misma foto dos veces no crea versión.</td></tr>
   <tr><td>3</td><td>Retirar un producto</td><td class="ok">Cumplido</td><td>Desaparece en vivo; el archivo sigue en el almacenamiento.</td></tr>
   <tr><td>4</td><td>Publicar con la app cerrada</td><td class="pend">Prueba manual</td><td>Al abrir, el listener se pone al día. Falta registrar la prueba manual.</td></tr>
-  <tr><td>5</td><td>Usar la app sin conexión</td><td class="ok">Cumplido (web)</td><td>Con service worker, la app web abre sin conexión desde cero con el catálogo y las imágenes guardados, en los dos modos. Flutter en iOS y Android: caché en disco con pruebas unitarias; falta probar en un teléfono.</td></tr>
+  <tr><td>5</td><td>Usar la app sin conexión</td><td class="ok">Cumplido (web)</td><td>Con service worker, la app web abre sin conexión desde cero con el catálogo y las imágenes guardados, en los dos modos. Flutter en Android (emulador): abre en modo avión con catálogo e imágenes del disco.</td></tr>
   <tr><td>6</td><td>Escribir desde un cliente</td><td class="ok">Cumplido</td><td>Reglas de Firestore y Storage y Azure sin acceso anónimo: 8 de 8 verificaciones.</td></tr>
   <tr><td>7</td><td>Solicitud sin App Check</td><td class="ok">Cumplido</td><td>Pedido de URL de imágenes sin token: 401. Firestore en monitoreo.</td></tr>
   <tr><td>8</td><td>Web y Flutter reflejan el cambio</td><td class="ok">Cumplido</td><td>Mismo catálogo y misma entrega de imágenes.</td></tr>
@@ -751,6 +764,7 @@
   <tr><td>12</td><td>Portal sin URL</td><td class="ok">Cumplido</td><td>El listado no trae URL; las miniaturas llegan como bytes con sesión (401 sin ella). <code>check:images</code>: 23 de 23 (Firebase) y 22 de 22 (Azure) en Container Apps.</td></tr>
   <tr><td>13</td><td>Remote Config + archivo (A2 y B sin Front Door)</td><td class="ok">Cumplido</td><td>En los dos despliegues: señal en la app 0,1–1,1 s (Firebase) y 0,4–3,3 s (Azure) después de la respuesta del backend; Firestore, ~2 ms. 0 lecturas de Firestore. Sin App Check, <code>/catalog</code> → 401. En pestañas en segundo plano la señal se pausa.</td></tr>
   <tr><td>14</td><td>Ninguna URL usable en Container Apps</td><td class="ok">Cumplido</td><td>Navegador automatizado sin token de App Check: ve las tarjetas sin imagen (documento) o sin catálogo (Remote Config). Ver <i>Cómo probar los escenarios</i>.</td></tr>
+  <tr><td>15</td><td>App Flutter en Android (emulador)</td><td class="ok">Cumplido</td><td>Android 16 en emulador, contra Firebase real y backend local: catálogo en vivo (~0,12–0,15 s), imágenes en disco (al reabrir: 0 descargas), abre en modo avión, se pone al día al reconectar y borra versiones viejas. Contra el backend desplegado: catálogo sí, imágenes 401 (falta App Check con Play Integrity). Detalle y capturas: guía de pruebas, sección 9.</td></tr>
 </table>
 
 <h3>Aprendizajes</h3>
@@ -786,7 +800,7 @@
   <li><b>Seguridad y Cumplimiento:</b> confirmar que el catálogo (sin datos personales) puede vivir en Firebase.</li>
   <li><b>Datos reales:</b> productos, versiones y usuarios por canal, para recalcular costos y el umbral de 5 GB.</li>
   <li><b>Optimizar:</b> App Check con token largo en web. (El catálogo en un documento ya está implementado.)</li>
-  <li><b>App móvil nativa:</b> compilar Flutter para iOS y Android y probar en un teléfono los escenarios 4 y 5 (la caché en disco ya está implementada).</li>
+  <li><b>App móvil nativa:</b> registrar las apps de Android e iOS en Firebase, App Check con Play Integrity y App Attest, y probar en teléfonos reales. Android ya se probó en emulador (caché en disco y apertura sin conexión); iOS falta.</li>
   <li><b>PowerApps:</b> conector personalizado contra el backend en Container Apps.</li>
 </ul>
 
@@ -828,7 +842,7 @@
   <tr><td>5 · Sin conexión y recargar</td><td class="ok">Abre: service worker, IndexedDB y Cache Storage; 0 descargas</td><td class="ok">Abre: igual, con el catálogo de localStorage</td></tr>
   <tr><td>6 · Reconectar y publicar</td><td class="ok">Aviso en 0,12 s</td><td class="ko">El tiempo real no volvió en 4 min (reintentos del SDK); se pone al día al volver a primer plano o reabrir</td></tr>
 </table>
-<p class="caption">Ninguna copia contiene una URL que funcione fuera de la app; el service worker no guarda imágenes, <code>/images/url</code>, <code>/catalog</code> ni URL firmadas. Flutter en iOS y Android guarda un archivo por versión en la carpeta de soporte de la app y borra las viejas (<code>flutter test</code>: 5 de 5; falta probar en un teléfono). Flutter en web: memoria.</p>
+<p class="caption">Ninguna copia contiene una URL que funcione fuera de la app; el service worker no guarda imágenes, <code>/images/url</code>, <code>/catalog</code> ni URL firmadas. Flutter en iOS y Android guarda un archivo por versión en la carpeta de soporte de la app y borra las viejas (<code>flutter test</code>: 5 de 5; probado en un emulador de Android). Flutter en web: memoria.</p>
 
 <h3>Paso a paso</h3>
 <ol>

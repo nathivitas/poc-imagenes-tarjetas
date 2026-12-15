@@ -310,7 +310,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
                 Expanded(child: catalog),
                 SizedBox(width: 340, child: panel),
               ])
-            : Column(children: [Expanded(child: catalog), SizedBox(height: 260, child: panel)]);
+            : Column(children: [Expanded(child: catalog), SizedBox(height: 340, child: panel)]);
       }),
     );
   }
