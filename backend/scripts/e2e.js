@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { collection, onSnapshot } from 'firebase/firestore';
 import { clientSdk } from './client.js';
-import { renderCard, randomColors } from './cards.js';
+import { renderCard, randomDesign } from './cards.js';
 import { imageStore } from '../src/imageStore.js';
 
 const PORT = 3999;
@@ -64,7 +64,7 @@ try {
   const before = state.get('tarjeta-oro').imageVersion;
 
   // Escenarios 1 y 2: publicar con la app abierta; vN → vN+1
-  const img = await renderCard({ name: 'Tarjeta Oro', colors: randomColors() }, 'e2e');
+  const img = await renderCard({ name: 'Tarjeta Oro', design: randomDesign() }, 'e2e');
   const pending = waitFor((id, d) => id === 'tarjeta-oro' && d.imageVersion === before + 1);
   const t0 = Date.now();
   const r = await publish('tarjeta-oro', img);

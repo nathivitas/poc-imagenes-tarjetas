@@ -130,7 +130,7 @@ Deja esa ventana abierta y abre en el navegador, lado a lado:
 En el portal:
 
 1. **Iniciar sesión con Microsoft**. Si el navegador bloquea la ventana emergente, permite *pop-ups* para `localhost:3000`.
-2. En *Producto* escribe `tarjeta-oro`, luego **Generar diseño de prueba** y **Publicar**.
+2. En *Producto* escribe `tarjeta-oro`, luego **Generar diseño de prueba** y **Publicar**. Cada clic genera un diseño distinto: paletas con nombre (Oro, Platino, Rubí, Océano…) o armonías de color al azar, con fondo liso, ondas, círculos, franjas, puntos, brillo o figuras geométricas. Junto a la vista previa se muestra la paleta y el estilo, y no se repiten los de los últimos diseños.
 3. En la app, la tarjeta parpadea y cambia de imagen sin recargar. El registro de la derecha muestra la latencia.
 4. **Retirar** o **Reactivar** una tarjeta del catálogo: desaparece o reaparece en vivo.
 
@@ -144,10 +144,12 @@ La misma app en Flutter: hoy corre en Chrome y el mismo código sirve para iOS y
 npm run mobile:config          # genera mobile/config.json desde .env (fuera de git)
 cd mobile
 flutter pub get
-flutter run -d chrome --web-port 5050 --dart-define-from-file=config.json
+flutter run -d web-server --web-port 5050 --dart-define-from-file=config.json
 ```
 
-Se abre la app en http://localhost:5050. Publica desde el portal y la tarjeta cambia en vivo, igual que en la app web. Para detenerla: `q` en esa ventana.
+Cuando aparece `Flutter run key commands`, abre http://localhost:5050 en el navegador (sirve cualquiera, no solo Chrome). Publica desde el portal y la tarjeta cambia en vivo, igual que en la app web. Para detenerla: `q` en esa ventana de PowerShell.
+
+> Usa `-d web-server` y no `-d chrome`: con `-d chrome`, Flutter abre su propia ventana de Chrome y se detiene en cuanto esa ventana se cierra. Con `-d web-server` la app sigue servida aunque cierres pestañas o ventanas; basta con volver a abrir la URL. Después de cambiar código, pulsa `r` en PowerShell y recarga la pestaña.
 
 Para servirla sin el modo de desarrollo (más rápida):
 
@@ -222,6 +224,7 @@ Con `service-account.json` y `.env` copiados, la otra persona solo necesita el a
 | `backend/src/auth.js` | Identidad: `entra` (token Bearer con rol) o `dev` (cabeceras simuladas) |
 | `backend/src/remoteConfig.js` | Publica `catalog_version` en Remote Config |
 | `web/admin.html` | Portal de publicación, con inicio de sesión MSAL |
+| `web/card-design.js` | Diseños de tarjeta de prueba (paletas y estilos); lo usan el portal y `publish --demo` |
 | `web/index.html` | App cliente: listener de Firestore y caché persistente |
 | `mobile/` | App Flutter (web, Android, iOS) con el mismo listener, caché y App Check |
 | `docs/` | Informe de resultados de la PoC (HTML y PDF) |

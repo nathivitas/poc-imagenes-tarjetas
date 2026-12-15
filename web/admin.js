@@ -2,6 +2,7 @@
 //   AUTH_MODE=dev   → identidad simulada en cabeceras x-dev-user / x-dev-roles
 //   AUTH_MODE=entra → inicio de sesión con Entra ID (MSAL) y token Bearer hacia el backend
 import { authMode, entra } from '/firebase-config.js';
+import { cardSvg, randomDesign, WIDTH, HEIGHT } from '/card-design.js';
 
 const $ = (id) => document.getElementById(id);
 document.body.classList.add(`mode-${authMode}`);
@@ -144,27 +145,26 @@ $('table').addEventListener('click', async (e) => {
 let generated = null;
 $('gen').addEventListener('click', async () => {
   const name = $('form').name.value || $('form').productId.value || 'Tarjeta Demo';
+  const design = randomDesign();
+  const svg = cardSvg(design, name, new Date().toLocaleTimeString('es'));
+  const pic = new Image();
+  pic.src = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+  await pic.decode();
   const c = document.createElement('canvas');
-  c.width = 1012; c.height = 638;
-  const g = c.getContext('2d');
-  const h = Math.floor(Math.random() * 360);
-  const grad = g.createLinearGradient(0, 0, 1012, 638);
-  grad.addColorStop(0, `hsl(${h},55%,28%)`); grad.addColorStop(1, `hsl(${(h + 40) % 360},65%,55%)`);
-  g.fillStyle = grad; g.beginPath(); g.roundRect(0, 0, 1012, 638, 44); g.fill();
-  g.fillStyle = '#e8d18a'; g.beginPath(); g.roundRect(80, 210, 130, 100, 14); g.fill();
-  g.fillStyle = '#fff'; g.font = 'bold 54px system-ui'; g.fillText(name, 80, 130);
-  g.font = '46px ui-monospace, Menlo, monospace'; g.globalAlpha = .85; g.fillText('•••• •••• •••• ••••', 80, 420);
-  g.font = '30px system-ui'; g.fillText('DISEÑO DE PRUEBA', 80, 560);
-  g.globalAlpha = 1; g.font = 'bold 40px system-ui'; g.textAlign = 'right'; g.fillText(new Date().toLocaleTimeString('es'), 932, 560);
+  c.width = WIDTH; c.height = HEIGHT;
+  c.getContext('2d').drawImage(pic, 0, 0);
+  URL.revokeObjectURL(pic.src);
+  $('gen-info').textContent = `${design.palette} · ${design.style}`;
   // WebP: un PNG con degradado pesa ~700 KB; en WebP la misma tarjeta pesa ~40 KB
   generated = await new Promise((r) => c.toBlob(r, 'image/webp', 0.9));
   if (generated.type !== 'image/webp') generated = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.9));
   $('preview').src = URL.createObjectURL(generated);
-  $('preview').title = `${generated.type} · ${Math.round(generated.size / 1024)} KB`;
+  $('preview').title = `${design.palette} · ${design.style} · ${generated.type} · ${Math.round(generated.size / 1024)} KB`;
   $('form').image.value = '';
 });
 $('form').image.addEventListener('change', (e) => {
   generated = null;
+  $('gen-info').textContent = '';
   const f = e.target.files[0];
   if (f) $('preview').src = URL.createObjectURL(f); else $('preview').removeAttribute('src');
 });

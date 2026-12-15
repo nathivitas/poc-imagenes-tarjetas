@@ -5,7 +5,7 @@
 //   npm run publish -- --audit [productId]
 import { readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
-import { SAMPLE_CARDS, renderCard, randomColors } from './cards.js';
+import { SAMPLE_CARDS, renderCard, randomDesign } from './cards.js';
 
 const { values: o, positionals: [productId, file] } = parseArgs({
   allowPositionals: true,
@@ -45,7 +45,7 @@ if (o.audit) {
   let buffer;
   if (o.demo) {
     const base = SAMPLE_CARDS.find((c) => c.productId === productId) ?? { name: o.name ?? productId };
-    buffer = await renderCard({ name: o.name ?? base.name, colors: randomColors() }, new Date().toLocaleTimeString('es'));
+    buffer = await renderCard({ name: o.name ?? base.name, design: randomDesign() }, new Date().toLocaleTimeString('es'));
   } else if (file) {
     buffer = await readFile(file);
   } else {
