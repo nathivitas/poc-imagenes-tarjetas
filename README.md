@@ -42,7 +42,7 @@ Autor: **nathivitas**.
 
 Para quien clona el repositorio: corre el portal, el backend y la app en tu equipo, **sin cuentas de Firebase, Azure ni Microsoft** y sin costo. Firestore y Cloud Storage son los emuladores de Firebase, con un proyecto ficticio (`demo-tarjetas`).
 
-**Requisitos:** Node.js 22 o superior, Git y Java 21 o superior (para los emuladores). Instalación en [Windows](#1-instalar-los-requisitos-una-sola-vez) (`winget install -e --id Microsoft.OpenJDK.21` para Java) o [macOS](#ejecutar-en-macos) (`brew install openjdk@21`).
+**Requisitos:** Node.js 22.9 o superior, Git y Java 21 o superior (para los emuladores). Instalación en [Windows](#1-instalar-los-requisitos-una-sola-vez) (`winget install -e --id Microsoft.OpenJDK.21` para Java) o [macOS](#ejecutar-en-macos) (`brew install openjdk@21`).
 
 ```powershell
 git clone https://github.com/nathivitas/poc-imagenes-tarjetas.git
@@ -77,6 +77,35 @@ La identidad simulada **solo funciona en local**. Los despliegues en Azure valid
 Para detener todo: **Ctrl+C**. Los datos se borran al detenerse y se vuelven a cargar las 3 tarjetas al iniciar. Si un puerto está ocupado (3000, 4000, 8080, 9199), cierra el programa que lo usa.
 
 Prueba automática completa, sin abrir el navegador: `npm run poc:emu` (59 verificaciones).
+
+### Con tu propio tenant de Entra ID (inicio de sesión real, datos locales)
+
+Para probar el inicio de sesión de Microsoft de verdad sin crear nada más: tu tenant para el portal y los emuladores para todo lo demás.
+
+```powershell
+az login --tenant <tu-tenant-id> --scope https://graph.microsoft.com//.default
+npm run setup:entra -- --local     # registra el portal en tu tenant y escribe .env.local
+npm run local                      # ahora el portal pide iniciar sesión con Microsoft
+```
+
+- `setup:entra` crea en **tu** tenant la aplicación `poc-tarjetas-portal` con el rol `CardImages.Publish`, y te asigna ese rol. Solo entran los usuarios asignados.
+- Hace falta poder registrar aplicaciones en el tenant. Por defecto cualquier miembro puede; si tu organización lo bloquea, pídeselo a un administrador. Con una cuenta personal de Microsoft, el tenant es el que se creó con tu suscripción de Azure (portal de Azure → **Microsoft Entra ID** → *Id. de inquilino*).
+- Para dar acceso a otra persona: Entra ID → Aplicaciones empresariales → `poc-tarjetas-portal` → Usuarios y grupos → rol `CardImages.Publish`. Sin el rol, inicia sesión pero el backend responde 403.
+- `.env.local` no se sube a git. Bórralo para volver a la identidad simulada.
+
+Probado en un clon limpio: con `.env.local`, el backend acepta el token real de Entra (200) y rechaza la identidad simulada (401).
+
+### Con tus propias cuentas de Azure y Firebase (todo real)
+
+Las secciones 1 a 9 de este README. Los scripts de configuración crean todo en las cuentas con las que iniciaste sesión (`az login` y `npx firebase login`): no hay ningún dato de otra cuenta en el código.
+
+| Necesitas | Para qué | Costo |
+|---|---|---|
+| Proyecto de Firebase | Firestore guarda el catálogo y da el aviso en vivo, también con imágenes en Azure | Plan Spark (gratis) con `IMAGE_STORE=azure`; plan **Blaze** solo para imágenes en Firebase Storage |
+| Suscripción de Azure | Imágenes en Blob Storage y despliegue en Container Apps | Centavos al mes: las apps escalan a cero; `npm run teardown:azure` borra todo |
+| Tenant de Entra ID | Inicio de sesión del portal | Sin costo |
+
+En resumen: genera tu propia clave `service-account.json` ([sección 3](#3-copiar-los-dos-archivos-que-no-están-en-el-repositorio)), inicia sesión en tu tenant ([sección 4](#4-iniciar-sesión-cada-persona-en-su-equipo)), ejecuta los `setup:*` ([sección 5](#5-generar-env-solo-si-no-lo-copiaste)) y carga los datos ([sección 6](#6-primera-vez-en-un-proyecto-nuevo-reglas-y-datos-de-prueba)). Para desplegar en Azure: `npm run rebuild:azure` ([sección 9](#9-publicar-en-azure-container-apps)). App Check usa reCAPTCHA Enterprise; si Google Cloud pide enlazar una cuenta de facturación, el nivel gratuito alcanza para la PoC.
 
 ---
 
@@ -128,6 +157,8 @@ npm install
 
 Copia estos dos archivos a la carpeta `poc-imagenes-tarjetas` por un canal seguro (unidad compartida o USB), nunca por git ni por correo. No los guardes en una carpeta sincronizada.
 
+**Con tus propias cuentas** no copias nada: generas la clave de tu proyecto de Firebase (columna de la derecha) y el `.env` con el paso 5.
+
 | Archivo | Qué es | Si no lo tienes |
 |---|---|---|
 | `service-account.json` | Clave **secreta** del backend para escribir en Firestore | Consola de Firebase → ⚙ Configuración del proyecto → Cuentas de servicio → **Generar nueva clave privada**. Renómbrala a `service-account.json` |
@@ -145,10 +176,10 @@ az login --tenant <TENANT_ID> --scope https://management.core.windows.net//.defa
 az login --tenant <TENANT_ID> --scope https://storage.azure.com//.default
 az login --tenant <TENANT_ID> --scope https://graph.microsoft.com//.default
 ```
-- `<TENANT_ID>` es el valor de `ENTRA_TENANT_ID` en `.env`.
+- `<TENANT_ID>` es el valor de `ENTRA_TENANT_ID` en `.env`. Con tus propias cuentas, es el id de tu tenant (portal de Azure → Microsoft Entra ID).
 - Cada comando abre el navegador y pide el segundo factor (MFA).
 - El de **storage** es el que usa el backend para subir imágenes. Los otros dos solo se necesitan para los scripts de configuración del paso 5.
-- Si pregunta por la suscripción, elige la que tiene el grupo de recursos `rg-poc-tarjetas`.
+- Si pregunta por la suscripción, elige la que tiene el grupo de recursos `rg-poc-tarjetas` (o la tuya, si es la primera vez).
 
 ## 5. Generar `.env` (solo si no lo copiaste)
 

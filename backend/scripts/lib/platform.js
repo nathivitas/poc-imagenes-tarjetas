@@ -68,13 +68,13 @@ export function readEnv(key) {
   return readFileSync('.env', 'utf8').match(new RegExp(`^${key}=(.*)$`, 'm'))?.[1]?.trim() ?? '';
 }
 
-export function updateEnv(vars) {
-  let env = existsSync('.env') ? readFileSync('.env', 'utf8') : '';
+export function updateEnv(vars, file = '.env') {
+  let env = existsSync(file) ? readFileSync(file, 'utf8') : '';
   for (const [k, v] of Object.entries(vars)) {
     const re = new RegExp(`^${k}=.*$`, 'm');
     env = re.test(env) ? env.replace(re, `${k}=${v}`) : `${env.trimEnd()}\n${k}=${v}\n`;
   }
-  writeFileSync('.env', env);
+  writeFileSync(file, env);
 }
 
 // ---------- Google Cloud: token de la sesión de `npx firebase login` ----------

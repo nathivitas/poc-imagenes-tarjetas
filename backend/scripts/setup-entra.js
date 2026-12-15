@@ -1,5 +1,6 @@
 // Registra el portal y la API en Entra ID (requiere `az login`). Idempotente; funciona en Windows.
 //   npm run setup:entra [-- --port 3000] [-- --url https://mi-app.azurecontainerapps.io]
+//   npm run setup:entra -- --local     escribe en .env.local: `npm run local` usa tu tenant con los emuladores
 // - App "poc-tarjetas-portal": SPA (portal) + API (Backend Canales) en un solo registro
 // - Scope delegado api://<appId>/access_as_user y app role CardImages.Publish
 // - Solo usuarios asignados pueden iniciar sesión; asigna el rol al usuario de az
@@ -97,6 +98,8 @@ if (!assigned.some((a) => a.principalId === me.id && a.appRoleId === roleId)) {
 console.log(`✔ rol ${ROLE} asignado a ${me.userPrincipalName}`);
 
 // 5. .env
-updateEnv({ AUTH_MODE: 'entra', ENTRA_TENANT_ID: tenantId, ENTRA_CLIENT_ID: app.appId, ENTRA_AUDIENCE: app.appId, ENTRA_PUBLISH_ROLE: ROLE });
-console.log('✔ .env → AUTH_MODE=entra');
+const envFile = process.argv.includes('--local') ? '.env.local' : '.env';
+updateEnv({ AUTH_MODE: 'entra', ENTRA_TENANT_ID: tenantId, ENTRA_CLIENT_ID: app.appId, ENTRA_AUDIENCE: app.appId, ENTRA_PUBLISH_ROLE: ROLE }, envFile);
+console.log(`✔ ${envFile} → AUTH_MODE=entra`);
+if (envFile === '.env.local') console.log('  `npm run local` pedirá iniciar sesión con Microsoft en el portal (borra .env.local para volver a la identidad simulada)');
 console.log(`\nPara asignar el rol a otra persona: Entra ID → Aplicaciones empresariales → ${NAME} → Usuarios y grupos`);
