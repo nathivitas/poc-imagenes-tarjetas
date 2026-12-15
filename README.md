@@ -114,7 +114,7 @@ npm run seed          # carga 3 tarjetas de prueba
 
 Para usar `IMAGE_STORE=firebase` el proyecto necesita el **plan Blaze** y Storage activado: Consola de Firebase → Storage → Comenzar → región `us-central1`, `us-east1` o `us-west1` (incluyen descarga sin costo) → modo producción.
 
-> **CORS antes de publicar:** las imágenes se guardan en caché un año. Si un navegador descarga una imagen antes de configurar CORS, guarda una copia que Flutter no puede usar y no la vuelve a pedir. Si pasó, recarga forzando con `Ctrl + Shift + R`.
+> **CORS antes de publicar:** las imágenes se guardan en caché un año. Si un navegador descarga una imagen antes de configurar CORS, guarda una copia sin cabeceras CORS que ni la app web ni Flutter pueden mostrar, y no la vuelve a pedir. `Ctrl + Shift + R` **no basta**: las imágenes se piden después de cargar la página, así que siguen saliendo de la caché. Para arreglarlo en un navegador: abre DevTools (`F12`), haz clic derecho en el botón de recargar y elige **Vaciar caché y volver a cargar de manera forzada** (*Empty Cache and Hard Reload*). Para arreglarlo en todos los navegadores: publica una versión nueva de la tarjeta; la URL nueva no está en ninguna caché.
 
 ## 7. Ejecutar la demo
 
@@ -203,7 +203,8 @@ Con `service-account.json` y `.env` copiados, la otra persona solo necesita el a
 | El portal dice "Inicia sesión con Microsoft" después de publicar | El token venció: vuelve a iniciar sesión |
 | La app muestra **App Check: sin token** | El dominio no está permitido en la clave (`npm run setup:appcheck -- --domain <dominio>`), o un bloqueador de anuncios impide cargar reCAPTCHA |
 | `413 · La imagen supera el máximo de 500 KB` | Exporta la imagen en WebP o JPEG, o sube `MAX_IMAGE_BYTES` en `.env` |
-| La app Flutter muestra un ícono de imagen rota y la app web sí ve la imagen | Falta CORS: `npm run setup:cors`. Luego `Ctrl + Shift + R` en la pestaña de Flutter para descartar la copia vieja |
+| La app Flutter muestra un ícono de imagen rota y la app web sí ve la imagen | Falta CORS: `npm run setup:cors`. Luego, en la pestaña de Flutter, DevTools (`F12`) → clic derecho en recargar → **Vaciar caché y volver a cargar de manera forzada** |
+| La app web muestra una imagen rota (solo el texto alternativo) aunque la URL abre bien | El navegador guardó esa versión antes de configurar CORS (ver nota de la sección 6). Vacía la caché como se indica ahí, o publica una versión nueva de la tarjeta |
 | `npm` o `git` se cuelgan, `short read while indexing`, `SemVer is not a constructor` o archivos vacíos | El proyecto está en una carpeta sincronizada (OneDrive o iCloud) que dejó archivos como marcadores. Muévelo a `C:\dev` (sección 2) y ejecuta `npm ci` |
 | Publicar con `IMAGE_STORE=firebase` responde `bucket does not exist` | Storage no está activado o falta el plan Blaze (sección 6) |
 
