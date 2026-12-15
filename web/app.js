@@ -329,12 +329,26 @@ if (!useEmulators) {
     // La señal se usa solo como «algo cambió»: si el valor que trae Remote Config todavía no es el
     // nuevo (la plantilla tarda en propagarse), se pide la versión vigente al backend, que la lee de
     // Firestore. Lo mismo ante un error del aviso en vivo.
+    // Las pestañas del mismo sitio comparten el almacenamiento de Remote Config. El SDK solo avisa si la
+    // versión de la plantilla es mayor que la activa guardada: si otra pestaña ya la activó, esta no se
+    // entera. Por eso la pestaña que recibe la señal la reenvía a las demás.
+    const tabs = 'BroadcastChannel' in self ? new BroadcastChannel(`rc-signal:${remoteConfigParam}`) : null;
+    if (tabs && RC_MODE) tabs.onmessage = async ({ data }) => {
+      if (!(Number(data) > loadedVersion)) return;
+      const t0 = performance.now();
+      stats.events++;
+      $('s-events').textContent = stats.events;
+      log(`Remote Config: ${remoteConfigParam} → ${data} (señal recibida por otra pestaña)`);
+      await loadCatalogFile(Number(data), 'aviso reenviado por otra pestaña');
+      $('s-latency').textContent = `${Math.round(performance.now() - t0)} ms (señal → catálogo)`;
+    };
     const listen = () => { unsubscribe(); unsubscribe = onConfigUpdate(rc, {
       next: async (update) => {
         signalAt = performance.now();
         await activate(rc);
         show();
         log(`Remote Config: cambió ${[...update.getUpdatedKeys()].join(', ')} → ${current()}`);
+        if (update.getUpdatedKeys().has(remoteConfigParam)) tabs?.postMessage(current());
         if (RC_MODE && update.getUpdatedKeys().has(remoteConfigParam)) {
           stats.events++;
           $('s-events').textContent = stats.events;

@@ -184,13 +184,15 @@ Medido con el backend en la Mac contra Firebase real (15 dic 2026). La publicaci
 > - Esa espera **se guarda en el navegador** (IndexedDB `firebase_remote_config`, clave `…,realtime_backoff_metadata`) y **sobrevive a las recargas**. Después de una tarde de pruebas, una apertura nueva puede arrancar ya esperando.
 > - El SDK **no avisa** de estos cortes: solo los registra en modo depuración. La pastilla «en vivo» no se entera.
 > - Cuando sí llega la señal, el SDK descarga la plantilla nueva con 3 intentos; si la plantilla todavía no está disponible, no hay cambio y la app no se entera.
+> - **Las pestañas del mismo sitio se pisan.** Comparten el almacenamiento de Remote Config, y el SDK solo avisa si la versión de la plantilla es mayor que la activa guardada. Si otra pestaña (por ejemplo, la de documento único, que también escucha Remote Config para mostrar el número) la activa primero, **esta pestaña no recibe el aviso**. Se vio en Azure: la de documento único registró `cambió azure_catalog_version → 20` y la de Remote Config siguió mostrando Tarjeta Platinum retirada.
 >
 > **Qué hace ahora la PoC (código propio en `web/app.js`, no es lo que hace el SDK por defecto):**
 > 1. Al abrir, **borra la espera guardada** por el SDK y lo anota en el registro (`Remote Config: espera de reconexión del SDK borrada al abrir (N cortes, faltaban X s)`).
 > 2. Al volver la red o al volver la ventana a primer plano, borra la espera otra vez y **se vuelve a suscribir**.
 > 3. Ante cada señal, si Remote Config todavía trae la versión vieja, **pide al backend el catálogo vigente** (`/catalog?v=latest`). Ante un error del aviso en vivo, también.
+> 4. La pestaña que recibe la señal **la reenvía a las demás pestañas** del mismo sitio (`BroadcastChannel`); en el registro aparece `aviso reenviado por otra pestaña`.
 >
-> Probado plantando una espera de 10 minutos y 4 cortes: la app la borró al abrir y los 3 cambios siguientes llegaron en 1,4–2,4 s.
+> Probado plantando una espera de 10 minutos y 4 cortes: la app la borró al abrir y los 3 cambios siguientes llegaron en 1,4–2,4 s. Con las dos pestañas abiertas en el mismo navegador, de 7 cambios la de Remote Config recibió los 7, pero **3 solo gracias al reenvío**: sin él, se habría quedado atrasada en esos 3.
 >
 > **Esto hace que Remote Config se vea mejor en la PoC de lo que se comportaría en una app que use el SDK tal cual.** Tocar el almacenamiento interno del SDK es frágil: puede dejar de funcionar con cualquier versión nueva de Firebase, y en Flutter (iOS y Android) el SDK nativo tiene su propia lógica, que no se puede tocar así. Firestore no necesita nada de esto.
 
@@ -406,6 +408,7 @@ En local (backend en la Mac, Firebase real) la descarga del catálogo tras la se
 - **App Check frena al navegador automatizado.** El navegador sin ventana no obtuvo token (`appCheck/initial-throttle`). Con documento único la lista de tarjetas se ve (Firestore es de lectura), pero **ninguna imagen carga** (`/images/url` → 401). Con Remote Config **ni siquiera el catálogo** carga (`/catalog` → 401): la señal llega (`Remote Config: cambió catalog_version → N`) pero la descarga se rechaza. Es la protección funcionando. En un navegador normal no pasa.
 - **Remote Config se pausa en pestañas en segundo plano.** Con varias pestañas abiertas, solo la visible recibió las señales; en las otras pasaron más de 2 minutos sin aviso. Al volver a la pestaña, la app consulta otra vez y se pone al día (`al volver a primer plano`). Con documento único no pasa: Firestore entrega el cambio al volver, sin código propio.
 - **La señal de Remote Config varía.** De 0,1 a 3,3 s en estas pruebas. El aviso de Firestore fue siempre inmediato.
+- **En Azure, la ventana de Remote Config no quitó Tarjeta Platinum al retirarla**, mientras la de documento único sí. Las dos pestañas comparten el almacenamiento de Remote Config y la otra activó la versión primero, así que el SDK no avisó a esta. La PoC ahora reenvía la señal entre pestañas.
 - **Remote Config se atrasó 103 s con todas las ventanas visibles** (prueba manual en Chrome, después de varias horas de pruebas). La causa es la espera entre reconexiones que el SDK guarda en el navegador. La PoC ahora la borra y consulta al backend ante cada señal ([detalle](#comparación-directa-con-lo-que-hay-hoy)).
 
 ## 8. Cambiar el modo por defecto
