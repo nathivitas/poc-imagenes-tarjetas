@@ -13,7 +13,7 @@ import { parseArgs } from 'node:util';
 import { doc, getDoc, collection, getDocs } from 'firebase/firestore';
 import { clientSdk } from './client.js';
 import { imageStore } from '../src/imageStore.js';
-import { listProducts } from '../src/catalog.js';
+import { listProducts, getCatalogFile } from '../src/catalog.js';
 
 const { values: o } = parseArgs({ options: { url: { type: 'string' } } });
 let failures = 0;
@@ -71,6 +71,8 @@ const view = await getDoc(doc(db, `${prefix}catalogView/current`));
 check(view.exists() && !/https?:\/\//.test(JSON.stringify(view.data())), 'documento único sin URL', `${Object.keys(view.get('products') ?? {}).length} productos`);
 const docs = (await getDocs(collection(db, `${prefix}cardProducts`))).docs.map((d) => d.data());
 const withUrl = docs.filter((d) => /https?:\/\//.test(JSON.stringify(d)));
+const file = await getCatalogFile(0);
+check(!/https?:\/\//.test(file.text), 'archivo de catálogo (modo remoteconfig) sin URL', `v${file.version}`);
 check(withUrl.length === 0, 'colección sin URL', withUrl.length ? `${withUrl.length} con URL de una versión anterior: se limpian al republicar` : `${docs.length} productos`);
 
 // ---------- 3. Backend ----------
@@ -80,6 +82,7 @@ if (o.url) {
   const q = `/images/url?productId=${encodeURIComponent(p.productId)}`;
   check(await status(`${base}${q}`) === 401, 'pedir URL de imagen sin App Check → 401');
   check(await status(`${base}${q}`, { headers: { 'X-Firebase-AppCheck': 'eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ4In0.ZmFrZQ' } }) === 401, 'pedir URL con un token de App Check falso → 401');
+  check(await status(`${base}/catalog`) === 401, 'pedir el archivo de catálogo sin App Check → 401');
   check(await status(`${base}/api/cards`) === 401, 'listado del portal sin sesión → 401');
   check(await status(`${base}/api/cards/${p.productId}/image`) === 401, 'miniatura del portal sin sesión → 401');
   const emu = await status(`${base}/emulator-images/${p.imagePath}`);

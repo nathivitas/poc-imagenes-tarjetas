@@ -5,7 +5,7 @@ import { config } from './config.js';
 import { HttpError } from './errors.js';
 import { requirePublisher } from './auth.js';
 import { imageStore, storeFor } from './imageStore.js';
-import { publishImage, updateProduct, listProducts, getProduct, listAudit, ensureCatalogView, catalogViewPath } from './catalog.js';
+import { publishImage, updateProduct, listProducts, getProduct, listAudit, ensureCatalogView, catalogViewPath, getCatalogFile } from './catalog.js';
 import { imageUrlHandler, requireAppCheck, rateLimit } from './imageAccess.js';
 
 const app = express();
@@ -33,6 +33,14 @@ app.use('/images', (req, res, next) => {
   next();
 });
 app.get('/images/url', rateLimit(), requireAppCheck(), wrap(imageUrlHandler));
+// Catálogo como archivo para CATALOG_MODE=remoteconfig (escenarios A2 y B): la app no usa Firestore.
+// Mismas protecciones que /images/url. Sin URL de imágenes adentro. Cada versión es inmutable.
+app.get('/catalog', rateLimit(), requireAppCheck(), wrap(async (req, res) => {
+  const { version, text } = await getCatalogFile(Number(req.query.v) || 0);
+  res.set({ 'Content-Type': 'application/json; charset=utf-8', 'X-Catalog-Version': String(version),
+    'Cache-Control': req.query.v ? 'private, max-age=31536000, immutable' : 'no-store' });
+  res.send(text);
+}));
 
 // Solo con el emulador de Storage, que no firma URL: el backend sirve la imagen
 if (config.storageEmulatorHost) {

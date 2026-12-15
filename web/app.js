@@ -4,7 +4,8 @@ import {
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
   connectFirestoreEmulator, collection, doc, onSnapshot,
 } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
-import { firebaseConfig, useEmulators, emulators, appCheckSiteKey, catalogCollection, catalogDoc, catalogMode, remoteConfigParam } from '/firebase-config.js';
+import { firebaseConfig, useEmulators, emulators, appCheckSiteKey, catalogCollection, catalogDoc, remoteConfigParam } from '/firebase-config.js';
+import { catalogMode, URL_NAME } from '/catalog-mode.js';
 
 const app = initializeApp(firebaseConfig);
 
@@ -50,6 +51,14 @@ $('channel').addEventListener('change', (e) => {
   channel = e.target.value;
   localStorage.setItem('poc.channel', channel);
   render();
+});
+
+// Selector de escenario: recarga la página con ?modo=… (documento único, Remote Config o colección)
+$('mode').value = catalogMode;
+$('mode').addEventListener('change', (e) => {
+  const url = new URL(location.href);
+  url.searchParams.set('modo', URL_NAME[e.target.value]);
+  location.assign(url);
 });
 
 function log(msg) {
@@ -150,7 +159,7 @@ const same = (a, b) => a.status === b.status && a.imageVersion === b.imageVersio
 
 function onCatalog(next, metadata) {
   const conn = $('conn');
-  conn.textContent = metadata.fromCache ? 'desde caché / sin conexión' : 'en vivo';
+  conn.textContent = metadata.fromCache ? 'desde caché / sin conexión' : catalogMode === 'remoteconfig' ? 'en vivo (Remote Config)' : 'en vivo';
   conn.className = `pill ${metadata.fromCache ? 'cache' : 'live'}`;
   if (!next) return; // caché vacía en la primera apertura: se espera al servidor
 
@@ -165,7 +174,9 @@ function onCatalog(next, metadata) {
     if (first) continue;
 
     stats.events++;
-    const lag = p.updatedAt ? now - p.updatedAt.toMillis() : null;
+    // updatedAt: Timestamp de Firestore o texto ISO (archivo de catálogo de Remote Config)
+    const at = p.updatedAt?.toMillis?.() ?? (p.updatedAt ? Date.parse(p.updatedAt) : null);
+    const lag = at ? now - at : null;
     if (lag !== null) $('s-latency').textContent = `${lag} ms`;
     let what = 'cambió';
     if (!prev) what = 'nuevo producto';
@@ -175,7 +186,8 @@ function onCatalog(next, metadata) {
   }
   if (!changed.size && !first) return;
   if (first) {
-    const how = catalogMode === 'collection' ? `colección ${catalogCollection}` : `1 documento (${catalogDoc})`;
+    const how = catalogMode === 'collection' ? `colección ${catalogCollection}`
+      : catalogMode === 'remoteconfig' ? 'archivo de catálogo (Remote Config, sin Firestore)' : `1 documento (${catalogDoc})`;
     log(`catálogo inicial: ${products.size} productos · ${how} · ${metadata.fromCache ? 'caché' : 'servidor'}`);
   }
   first = false;
@@ -186,7 +198,10 @@ const onError = (err) => {
   $('conn').textContent = `error: ${err.code}`;
   log(`error del listener: ${err.message}`);
 };
-if (catalogMode === 'collection') {
+if (catalogMode === 'remoteconfig') {
+  // Escenarios A2 y B: no se abre ningún listener de Firestore (0 lecturas). Ver Remote Config abajo.
+  log('modo remoteconfig: Firestore no se usa; Remote Config avisa la versión del catálogo');
+} else if (catalogMode === 'collection') {
   onSnapshot(collection(db, catalogCollection), { includeMetadataChanges: true }, (snap) => {
     const next = Object.fromEntries(snap.docs.map((d) => [d.id, d.data()]));
     onCatalog(snap.empty && snap.metadata.fromCache ? null : next, snap.metadata);
@@ -197,27 +212,87 @@ if (catalogMode === 'collection') {
   }, onError);
 }
 
-// ---------- Remote Config en tiempo real (opcional; no existe en los emuladores) ----------
+// ---------- Remote Config en tiempo real (no existe en los emuladores) ----------
+// document/collection: solo muestra la señal catalog_version.
+// remoteconfig (escenarios A2 y B): la señal ES el aviso. Al cambiar N, la app pide catalog/vN.json
+// al backend (con App Check) y lo aplica. Sin Firestore. El último catálogo se guarda para abrir sin conexión.
+const RC_MODE = catalogMode === 'remoteconfig';
+const LAST = `catalog-file:${remoteConfigParam}`;
+let loadedVersion = 0;
+
+// version: número de Remote Config, o 'latest' (la vigente según el backend) cuando no hay señal
+async function loadCatalogFile(version, why) {
+  if (!version || (version !== 'latest' && version <= loadedVersion)) return;
+  const t0 = performance.now();
+  try {
+    const token = await appCheckToken().catch(() => null);
+    const res = await fetch(version === 'latest' ? '/catalog' : `/catalog?v=${version}`, { headers: token ? { 'X-Firebase-AppCheck': token } : {} });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const file = await res.json();
+    if (file.version <= loadedVersion) return;
+    loadedVersion = file.version;
+    localStorage.setItem(LAST, JSON.stringify(file));
+    log(`catálogo v${file.version} descargado (${why}) · ${Math.round(performance.now() - t0)} ms`);
+    onCatalog(file.products, { fromCache: false });
+  } catch (err) {
+    log(`no se pudo bajar el catálogo v${version}: ${err.message}`);
+  }
+}
+
+if (RC_MODE) {
+  // Abrir sin conexión: se muestra el último catálogo guardado mientras llega la versión vigente
+  const last = JSON.parse(localStorage.getItem(LAST) ?? 'null');
+  if (last) onCatalog(last.products, { fromCache: true });
+}
+
+if (useEmulators && RC_MODE) {
+  // Los emuladores no tienen Remote Config: se carga la versión vigente una vez (sin aviso en vivo)
+  await loadCatalogFile('latest', 'emulador, sin Remote Config');
+}
 if (!useEmulators) {
   try {
     const { getRemoteConfig, fetchAndActivate, getValue, onConfigUpdate, activate } =
       await import('https://www.gstatic.com/firebasejs/13.5.1/firebase-remote-config.js');
     const rc = getRemoteConfig(app);
-    rc.settings.minimumFetchIntervalMillis = 60 * 60 * 1000;
+    // remoteconfig: siempre se consulta al abrir (en producción conviene un intervalo y confiar en el tiempo real)
+    rc.settings.minimumFetchIntervalMillis = RC_MODE ? 0 : 60 * 60 * 1000;
+    const current = () => getValue(rc, remoteConfigParam).asNumber();
     const show = () => { $('s-rc').textContent = `${remoteConfigParam} ${getValue(rc, remoteConfigParam).asString() || '—'}`; };
     await fetchAndActivate(rc); // fetch al iniciar: cubre lo publicado mientras la página estaba cerrada
     show();
+    if (RC_MODE) await loadCatalogFile(current(), 'al abrir');
+    let signalAt = 0;
     onConfigUpdate(rc, {
       next: async (update) => {
+        signalAt = performance.now();
         await activate(rc);
         show();
-        log(`Remote Config: cambió ${[...update.getUpdatedKeys()].join(', ')}`);
+        log(`Remote Config: cambió ${[...update.getUpdatedKeys()].join(', ')} → ${current()}`);
+        if (RC_MODE && update.getUpdatedKeys().has(remoteConfigParam)) {
+          stats.events++;
+          $('s-events').textContent = stats.events;
+          await loadCatalogFile(current(), 'aviso en tiempo real');
+          $('s-latency').textContent = `${Math.round(performance.now() - signalAt)} ms (señal → catálogo)`;
+        }
       },
       error: (err) => log(`Remote Config: ${err.message}`),
       complete: () => {},
     });
+    if (RC_MODE) {
+      $('conn').textContent = 'en vivo (Remote Config)';
+      $('conn').className = 'pill live';
+      // El tiempo real de Remote Config puede pausarse con la pestaña o la app en segundo plano:
+      // al volver, se consulta otra vez para no quedarse atrás.
+      document.addEventListener('visibilitychange', async () => {
+        if (document.visibilityState !== 'visible') return;
+        await fetchAndActivate(rc).catch(() => {});
+        show();
+        if (current() > loadedVersion) await loadCatalogFile(current(), 'al volver a primer plano');
+      });
+    }
   } catch (err) {
     $('s-rc').textContent = 'no disponible';
     log(`Remote Config: ${err.message}`);
+    if (RC_MODE) await loadCatalogFile('latest', 'sin Remote Config');
   }
 }

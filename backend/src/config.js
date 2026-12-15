@@ -58,7 +58,11 @@ export const config = {
 
   channels: ['persona', 'empresas'],
   remoteConfigEnabled: env.REMOTE_CONFIG_ENABLED === 'true',
-  // Qué escuchan las apps: document = un solo documento con todo el catálogo (1 lectura por apertura)
-  // | collection = la colección de productos (1 lectura por producto). El backend escribe siempre los dos.
-  catalogMode: env.CATALOG_MODE === 'collection' ? 'collection' : 'document',
+  // Qué escuchan las apps:
+  //   document     = un solo documento de Firestore con todo el catálogo (1 lectura por apertura)
+  //   collection   = la colección de productos de Firestore (1 lectura por producto)
+  //   remoteconfig = sin Firestore: Remote Config avisa la versión y la app pide catalog/v<N>.json al backend
+  //                  (escenarios A2 y B; requiere REMOTE_CONFIG_ENABLED=true)
+  // El backend escribe siempre todas las formas: cambiar de modo no requiere migración.
+  catalogMode: ['collection', 'remoteconfig'].includes(env.CATALOG_MODE) ? env.CATALOG_MODE : 'document',
 };

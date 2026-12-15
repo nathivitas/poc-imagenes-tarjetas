@@ -156,6 +156,11 @@ class _CatalogScreenState extends State<CatalogScreen> {
     // CATALOG_MODE: document = UN documento con todo el catálogo (1 lectura por apertura y por cambio);
     // collection = la colección (1 lectura por producto). En los dos casos se arma el catálogo completo.
     final db = FirebaseFirestore.instance;
+    if (_cfg.catalogMode == 'remoteconfig') {
+      // El modo Remote Config (escenarios A2 y B) está implementado solo en la app web de la PoC
+      WidgetsBinding.instance.addPostFrameCallback((_) =>
+          _addLog('CATALOG_MODE=remoteconfig: en Flutter se usa el documento único (Remote Config solo en la app web)'));
+    }
     _sub = _cfg.catalogMode == 'collection'
         ? db.collection(_cfg.catalogCollection).snapshots(includeMetadataChanges: true).listen(
             (snap) => _onCatalog(

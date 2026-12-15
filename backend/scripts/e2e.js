@@ -100,6 +100,8 @@ try {
   const noAc = await fetch(`${BASE}/images/url?productId=tarjeta-oro&v=${before + 1}`);
   check(noAc.status === 401, 'pedir URL firmada sin App Check → 401', `HTTP ${noAc.status}`);
   // La URL firmada (aquí, la miniatura del portal) sí descarga la imagen
+  // Modo remoteconfig: el archivo de catálogo tiene las mismas protecciones que las imágenes
+  check((await fetch(`${BASE}/catalog`)).status === 401, 'archivo de catálogo sin App Check → 401');
   // El portal no recibe ninguna URL: ni directa ni firmada
   const cardsText = await (await fetch(`${BASE}/api/cards`, { headers: PUBLISHER })).text();
   check(!/imageUrl|previewUrl|https?:\/\/[^"]*cards\//.test(cardsText), 'el listado del portal no trae URL de imágenes');

@@ -14,14 +14,19 @@ El informe [docs/resultados-poc.html](docs/resultados-poc.html) (también en PDF
 - las opciones de cada dimensión (almacén, protección, aviso, catálogo, hosting), una matriz de evaluación y por qué se descarta cada alternativa;
 - la arquitectura, el stack, los flujos, los costos y la hoja de ruta, incluido el escenario ideal con Front Door Premium y por qué se pospone.
 
+**Para probar los escenarios** (con y sin Remote Config, en los dos despliegues), con enlaces, paso a paso, diagramas y pros y contras: [docs/guia-de-pruebas.md](docs/guia-de-pruebas.md).
+
 ```
 Portal (admin.html) ──token Entra ID──▶ Backend Canales (Node/Express, Azure Container Apps)
   simula PowerApps                        ├─▶ Imágenes        cards/<id>/v<N>-<huella>.webp  (privadas, inmutables)
                                           │     IMAGE_STORE=firebase (Cloud Storage) | azure (Blob)
                                           ├─▶ Firestore       catálogo por producto + catálogo en 1 documento + auditoría (una transacción)
-                                          └─▶ Remote Config   catalog_version (señal)
-App web (index.html) y app Flutter (mobile/)
-  ◀── aviso en vivo por listener de Firestore sobre 1 documento (sin polling; CATALOG_MODE)
+                                          ├─▶ Almacén         catalog/v<N>.json  (copia del catálogo sin URL, inmutable)
+                                          └─▶ Remote Config   catalog_version = N (señal)
+App web (index.html) y app Flutter (mobile/), según CATALOG_MODE (o ?modo= en la app web):
+  document     ◀── aviso en vivo por listener de Firestore sobre 1 documento (sin polling)  ← adoptado
+  remoteconfig ◀── aviso de Remote Config ──▶ GET /catalog?v=N + App Check (sin Firestore; solo web)
+  collection   ◀── aviso en vivo por listener de Firestore sobre la colección (comparación)
   ──▶ GET /images/url + token App Check ──▶ URL firmada (10 min) ──▶ descarga solo la versión nueva
 ```
 
@@ -148,6 +153,8 @@ En el portal:
 2. En *Producto* escribe `tarjeta-oro`, luego **Generar diseño de prueba** y **Publicar**. Cada clic genera un diseño distinto: paletas con nombre (Oro, Platino, Rubí, Océano…) o armonías de color al azar, con fondo liso, ondas, círculos, franjas, puntos, brillo o figuras geométricas. Junto a la vista previa se muestra la paleta y el estilo, y no se repiten los de los últimos diseños.
 3. En la app, la tarjeta parpadea y cambia de imagen sin recargar. El registro de la derecha muestra la latencia.
 4. **Retirar** o **Reactivar** una tarjeta del catálogo: desaparece o reaparece en vivo.
+
+Para comparar los escenarios, abre la app en varias pestañas con `?modo=`: http://localhost:3000/?modo=documento, http://localhost:3000/?modo=remoteconfig y http://localhost:3000/?modo=coleccion (o usa el selector **Catálogo** de la cabecera). Paso a paso en la [guía de pruebas](docs/guia-de-pruebas.md).
 
 Para detener el backend: `Ctrl + C`.
 
@@ -362,7 +369,7 @@ Con `service-account.json` y `.env` copiados, la otra persona solo necesita el a
 
 ### API del Backend Canales
 
-Todas las rutas requieren un token de Entra ID con el rol `CardImages.Publish`.
+Las rutas `/api/...` requieren un token de Entra ID con el rol `CardImages.Publish`. Las de las apps (`/images/url` y `/catalog`) exigen App Check.
 
 | Método | Ruta | Uso |
 |---|---|---|
@@ -373,6 +380,7 @@ Todas las rutas requieren un token de Entra ID con el rol `CardImages.Publish`.
 | `POST` | `/api/cards/:productId/retire` · `/reactivate` | Cambia el estado; nunca borra archivos |
 | `GET` | `/api/audit?productId=` | Quién publicó qué y cuándo |
 | `GET` | `/images/url?productId=&v=` | **Para las apps** (sin Entra ID): URL firmada de la imagen vigente. Exige el token de App Check en la cabecera `X-Firebase-AppCheck` y limita las solicitudes por IP |
+| `GET` | `/catalog?v=` | **Para las apps en modo `remoteconfig`** (sin Entra ID): el catálogo público versión `v` (sin `v`, la vigente), sin URL. Exige App Check y limita por IP. Con `v`, se puede guardar en caché para siempre (inmutable) |
 
 Ninguna respuesta de la API incluye URL de imágenes: el portal pide los bytes a `/api/cards/:productId/image` y los muestra como `blob:`.
 
@@ -386,12 +394,13 @@ Reglas de imagen:
 
 ### Contrato del catálogo
 
-El backend escribe el catálogo de dos formas, siempre en la **misma transacción**, así que nunca se desfasan:
+El backend escribe el catálogo de dos formas en Firestore, siempre en la **misma transacción**, así que nunca se desfasan. Después guarda una copia en el almacén y sube la señal de Remote Config:
 
 | Dónde | Qué guarda | Quién lo lee |
 |---|---|---|
 | `cardProducts/<productId>` | Todo el producto: `productId, name, status (active\|retired), channels[], imageVersion, updatedAt`, más `imagePath, imageSha256, imageWidth, imageHeight, imageBytes, imageStore, updatedBy`. Sin URL: la URL directa que guardaban versiones anteriores se borra al arrancar el backend | El backend y el portal; las apps con `CATALOG_MODE=collection` |
 | `catalogView/current` | `version`, `updatedAt` y `products`: un mapa `productId → { productId, name, channels, status, imageVersion, imagePath, imageStore, imageWidth, imageHeight, updatedAt }` | Las apps con `CATALOG_MODE=document` (por defecto) |
+| `catalog/v<N>.json` en el almacén de imágenes | `{ version, updatedAt, products }`, lo mismo que `catalogView/current`, sin URL. Uno por versión, nunca se reescribe. Solo con `REMOTE_CONFIG_ENABLED=true` | Las apps con `CATALOG_MODE=remoteconfig`, a través de `GET /catalog?v=N` |
 
 En el despliegue de Azure los nombres llevan el prefijo: `azure_cardProducts` y `azure_catalogView/current`.
 
@@ -399,20 +408,24 @@ En el despliegue de Azure los nombres llevan el prefijo: `azure_cardProducts` y 
 
 Por defecto las apps escuchan **un solo documento** con todo el catálogo público, no la colección de productos. Es el mismo listener en vivo, sin polling; solo cambia cuántas lecturas cobra Firestore:
 
-| | `document` (por defecto) | `collection` |
-|---|---|---|
-| Al abrir la app | 1 lectura | 1 lectura por producto (20 productos = 20) |
-| Por cada cambio, por usuario conectado | 1 lectura | 1 lectura por producto cambiado |
-| Costo de lecturas a 1.000 concurrentes | ~US$ 3 al mes | ~US$ 25–51 al mes |
-| Latencia del aviso | ~100 ms | ~100 ms |
-| Límite | 1 MiB por documento: unos 3.000 productos | Sin límite práctico |
+| | `document` (por defecto) | `remoteconfig` (escenarios A2 y B) | `collection` |
+|---|---|---|---|
+| Qué escucha la app | 1 documento de Firestore | Remote Config, y baja `GET /catalog?v=N` | La colección de Firestore |
+| Al abrir la app | 1 lectura | 0 lecturas; 1 solicitud al backend | 1 lectura por producto (20 productos = 20) |
+| Por cada cambio, por usuario conectado | 1 lectura | 1 solicitud al backend | 1 lectura por producto cambiado |
+| Costo a 1.000 concurrentes | ~US$ 3 al mes | ~US$ 0–2 al mes | ~US$ 25–51 al mes |
+| Latencia del aviso (medida en ACA) | ~0,1 s | 0,1–3,3 s | ~0,1 s |
+| App en segundo plano | se pone al día al volver | la señal se pausa; la app vuelve a consultar al volver | se pone al día al volver |
+| Sin conexión | caché de Firestore | último catálogo guardado (código propio) | caché de Firestore |
+| Límite | 1 MiB por documento: unos 3.000 productos | Sin límite práctico | Sin límite práctico |
+| Apps | web y Flutter | solo web (Flutter usa el documento) | web y Flutter |
 
-- **Se cambia sin migrar:** el backend escribe siempre los dos y las reglas permiten leer los dos. Basta con cambiar `CATALOG_MODE` en `.env` o como variable del Container App (`az containerapp update … --set-env-vars CATALOG_MODE=collection`) y recargar la app web. En Flutter, regenerar `config.json` (`npm run mobile:config`, o `-- --mode collection`) y volver a compilar.
+- **Se cambia sin migrar:** el backend escribe siempre todo y las reglas permiten leer el documento y la colección. En la app web, `?modo=documento|remoteconfig|coleccion` cambia el modo solo en esa pestaña, para probar lado a lado. Basta con cambiar `CATALOG_MODE` en `.env` o como variable del Container App (`az containerapp update … --set-env-vars CATALOG_MODE=collection`) y recargar la app web. En Flutter, regenerar `config.json` (`npm run mobile:config`, o `-- --mode collection`) y volver a compilar.
 - **Se mantiene solo:** si el documento falta o quedó atrás (por ejemplo, un catálogo creado antes de esta versión), el backend lo reconstruye al arrancar y en la próxima publicación.
 - **Las imágenes no cambian:** el documento lleva la ruta versionada de cada imagen, no la imagen. Siguen livianas, privadas, en su almacén, y nada se empaqueta en la app.
 - **Cuándo usar `collection`:** si el catálogo se acerca a unos 3.000 productos (el backend avisa cerca de 900 KB) o para comparar los dos modos. Con más productos, el documento se puede partir por canal.
 
-Con `document`, el ahorro que justificaba usar Remote Config como catálogo (escenarios A2 y B del informe) desaparece: ver [Remote Config](#remote-config).
+Con `document`, el ahorro que justificaba usar Remote Config como catálogo (escenarios A2 y B del informe) desaparece: ver [Remote Config](#remote-config). El modo `remoteconfig` está para probar esos escenarios: [guía de pruebas](docs/guia-de-pruebas.md).
 
 ### Variables de `.env`
 
@@ -423,7 +436,7 @@ Ver `.env.example`. Las principales:
 - `GOOGLE_APPLICATION_CREDENTIALS=./service-account.json`: clave del backend.
 - `IMAGE_PUBLIC_BASE_URL`: vacía hoy. Con Front Door, se pone su URL y no cambia el código.
 - `CATALOG_PREFIX`: prefijo de las colecciones del catálogo (`azure_` en el despliegue de Azure). Vacío = `cardProducts`.
-- `CATALOG_MODE` (`document`): qué escuchan las apps. `document` = un documento con todo el catálogo (1 lectura por apertura); `collection` = la colección (1 lectura por producto). Ver [Catálogo en un solo documento](#catálogo-en-un-solo-documento-catalog_mode).
+- `CATALOG_MODE` (`document`): qué escuchan las apps. `document` = un documento con todo el catálogo (1 lectura por apertura); `remoteconfig` = Remote Config avisa la versión y la app web baja `/catalog?v=N`, sin Firestore (requiere `REMOTE_CONFIG_ENABLED=true`); `collection` = la colección (1 lectura por producto). Ver [Catálogo en un solo documento](#catálogo-en-un-solo-documento-catalog_mode).
 - `FIREBASE_SERVICE_ACCOUNT_JSON`: el contenido de `service-account.json`, en lugar del archivo. Es como lo recibe el Container App (como secreto).
 - `SIGNED_URL_TTL_SECONDS` (600): vida de cada URL firmada.
 - `IMAGE_APPCHECK` (`enforce`): App Check en `/images/url`. `monitor` registra sin bloquear; `off` lo apaga.
@@ -437,7 +450,7 @@ Ver `.env.example`. Las principales:
 - **Sin URL en la página.** La app web muestra la imagen como `blob:` y la app Flutter la dibuja en un canvas: no hay dirección que copiar. Quien abra DevTools puede ver una URL firmada, pero caduca a los 10 minutos.
 - **Sin URL en el portal.** El listado del portal no trae URL; cada miniatura llega como bytes desde el backend, con la sesión de Entra ID, y se muestra como `blob:`. Ninguna URL del almacén, ni firmada, llega al navegador del portal.
 - **Sin URL en el catálogo.** Firestore guarda solo la ruta versionada de cada imagen, que sin firma no abre nada.
-- **Se verifica con un comando.** `npm run check:images -- --url <app>` prueba contra el proyecto real que ninguna imagen se pueda ver ni encontrar por fuera de la app: enlace directo, listado del almacén, firma alterada, de otra imagen, alargada o caducada, URL sin App Check o con un token falso, portal sin sesión, URL en el catálogo y nombres del almacén en las páginas (20 verificaciones, ~25 s). Para el despliegue de Azure, con `IMAGE_STORE=azure` y `CATALOG_PREFIX=azure_`.
+- **Se verifica con un comando.** `npm run check:images -- --url <app>` prueba contra el proyecto real que ninguna imagen se pueda ver ni encontrar por fuera de la app: enlace directo, listado del almacén, firma alterada, de otra imagen, alargada o caducada, URL o catálogo sin App Check o con un token falso, portal sin sesión, URL en el catálogo (documento, colección y archivo) y nombres del almacén en las páginas (22 verificaciones con Firebase, 21 con Azure; ~25 s). Para el despliegue de Azure, con `IMAGE_STORE=azure` y `CATALOG_PREFIX=azure_`.
 - **Caché intacta.** La app guarda cada versión con su ruta como clave (Cache Storage en web, memoria en Flutter), y el backend reutiliza cada URL mientras le quede la mitad de su vida: cada versión se descarga una vez por dispositivo.
 - **Nombres no adivinables**: cada archivo se llama `v<N>-<huella>.<ext>`, con 32 caracteres hexadecimales (128 bits) del SHA-256 de la imagen. Conocer el producto y la versión no basta para deducir la URL; `test:e2e` lo verifica. Así no se puede ver el arte de una tarjeta antes de que el catálogo la publique.
 - Si hay imágenes publicadas con el esquema antiguo (`vN.ext`), `npm run migrate:images` las vuelve a publicar como una versión nueva con nombre no adivinable. El mismo comando mueve las imágenes vigentes entre Azure y Firebase cuando cambia `IMAGE_STORE`. Las apps reciben el cambio en vivo. Los archivos antiguos no se borran.
@@ -473,13 +486,15 @@ En esta PoC, Remote Config **solo lleva un número de versión**; no mueve nada.
 
 1. Al publicar una imagen, el backend guarda el archivo en el almacén y actualiza el catálogo en Firestore, en una sola transacción.
 2. Justo después sube el parámetro `catalog_version` de Remote Config (por ejemplo, de 41 a 42). Nunca lo baja. El despliegue de Azure usa su propio parámetro, `azure_catalog_version` ([backend/src/remoteConfig.js](backend/src/remoteConfig.js)).
-3. La app web escucha Remote Config en tiempo real, pero solo muestra ese número en el recuadro «Remote Config» y anota el cambio en el panel de eventos. La app Flutter no lo lee.
+3. Antes de subir el número guarda `catalog/v42.json` en el almacén: una copia del catálogo sin URL, que nunca se reescribe.
+4. La app web escucha Remote Config en tiempo real. Qué hace con el número depende del modo:
+   - `document` y `collection` (por defecto): solo lo muestra en el recuadro «Remote Config». **Lo que actualiza la app es el listener de Firestore.**
+   - `remoteconfig`: el número **es** el aviso. La app pide `GET /catalog?v=42` (con App Check) y aplica el catálogo. No abre Firestore. Al volver de segundo plano vuelve a consultar, y guarda el último catálogo para abrir sin conexión.
+5. La app Flutter no lee Remote Config: usa el documento único.
 
-**Lo que actualiza la app es el listener de Firestore:** recibe el catálogo cambiado, pide la URL firmada y descarga la imagen. Remote Config no participa.
+**Por qué está:** es la señal de los escenarios sin Firestore en la app (A2 con imágenes en Firebase, B con imágenes en Azure, sin Front Door). Con `?modo=remoteconfig` esos escenarios se prueban completos, en los dos despliegues: [guía de pruebas](docs/guia-de-pruebas.md).
 
-**Por qué está:** es la señal de los escenarios sin Firestore (A2 y B del informe). Ahí el catálogo sería un `catalog.json` junto a las imágenes y Remote Config le diría a la app «salió la versión 42, vuelve a bajar el catálogo». La PoC ya publica esa señal, así que esa parte de esos escenarios quedó probada.
-
-**¿Conviene usar Remote Config para ahorrar?** No: con `CATALOG_MODE=document` Firestore cobra 1 lectura por apertura (~US$ 3 al mes a 1.000 concurrentes), sin las desventajas de Remote Config (se pausa en segundo plano, descarga el catálogo completo, sin caché sin conexión ni auditoría).
+**¿Conviene usar Remote Config para ahorrar?** No. Medido en Azure Container Apps, la señal llegó en 0,1–3,3 s (Firestore, ~0,1 s) y se pausa en pestañas en segundo plano. Además: con `CATALOG_MODE=document` Firestore cobra 1 lectura por apertura (~US$ 3 al mes a 1.000 concurrentes), sin las desventajas de Remote Config (se pausa en segundo plano, descarga el catálogo completo, sin caché sin conexión ni auditoría).
 
 **Con Firebase Storage y Firestore (escenario A1) o con Azure Blob y Firestore (H1)** es redundante: no tiene costo, no molesta y sirve como contador visible en la demo. Para apagarlo, `REMOTE_CONFIG_ENABLED=false` en `.env` (o como variable del Container App): el backend deja de publicar y el recuadro de la app se queda en el último número.
 
@@ -497,3 +512,6 @@ En esta PoC, Remote Config **solo lleva un número de versión**; no mueve nada.
 | 8 | La web refleja el cambio | La demo: app web y app Flutter |
 | 9 | Imágenes en Azure | Despliegue `poc-tarjetas-azure` (H1, escenario adoptado). Front Door (H3) pospuesto por costo: solo cambia `IMAGE_PUBLIC_BASE_URL` (ver *Escenario ideal* en el informe) |
 | 10 | Imágenes privadas | `check:rules` (lectura sin firma rechazada) y `test:e2e` (enlace directo rechazado, sin App Check → 401, la URL firmada descarga) |
+| 11 | Catálogo en un documento | `poc:emu` y `test:e2e`: el documento coincide con la colección. Manual: `?modo=documento` y `?modo=coleccion` |
+| 12 | Remote Config + archivo de catálogo (A2 y B) | Manual en los dos despliegues: `?modo=remoteconfig` ([guía de pruebas](docs/guia-de-pruebas.md)). `check:images`: archivo sin URL y `/catalog` sin App Check → 401 |
+| 13 | Ninguna URL usable desde las apps o el portal | `check:images` contra cada despliegue |

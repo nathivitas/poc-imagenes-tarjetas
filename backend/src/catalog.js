@@ -106,6 +106,55 @@ const viewStale = (viewSnap, metaSnap) =>
   !viewSnap.exists || viewSnap.get('version') !== (metaSnap.exists ? metaSnap.get('version') : 0);
 
 /** Reconstruye la vista desde los productos si falta o está desfasada. Idempotente; se llama al arrancar. */
+// ---------- Catálogo como archivo (escenarios A2 y B: Remote Config avisa la versión) ----------
+// Con Remote Config activo, cada versión del catálogo se guarda además como un archivo inmutable
+// catalog/v<N>.json en el almacén (privado). La app en CATALOG_MODE=remoteconfig no usa Firestore:
+// Remote Config le avisa N y pide el archivo al backend (GET /catalog?v=N, con App Check).
+// El archivo se escribe ANTES de publicar la señal: cuando la app la recibe, ya existe.
+const catalogFilePath = (v) => `catalog/v${v}.json`;
+const catalogFiles = new Map(); // versión → texto JSON (inmutable)
+
+function catalogJson(viewSnap) {
+  const products = Object.fromEntries(Object.entries(viewSnap.get('products') ?? {}).map(([id, p]) =>
+    [id, { ...p, updatedAt: p.updatedAt?.toDate?.().toISOString() ?? null }]));
+  return JSON.stringify({ version: viewSnap.get('version'), generatedAt: new Date().toISOString(), products });
+}
+
+async function writeCatalogFile(version) {
+  if (!config.remoteConfigEnabled) return;
+  try {
+    const viewSnap = await catalogView.get();
+    // Si otra publicación ya avanzó la vista, su propio archivo cubre esa versión
+    if (viewSnap.get('version') !== version) return;
+    const text = catalogJson(viewSnap);
+    await imageStore.save(catalogFilePath(version), Buffer.from(text), {
+      contentType: 'application/json', cacheControl: config.image.cacheControl, metadata: { catalogVersion: String(version) },
+    }).catch((err) => { if (err.status !== 409) throw err; });
+    catalogFiles.set(version, text);
+  } catch (err) {
+    // El catálogo en Firestore ya está confirmado; GET /catalog lo regenera si falta
+    console.error('[catalogo] no se pudo guardar el archivo', version, err.message);
+  }
+}
+
+/** Texto del archivo de catálogo de la versión pedida (o de la vigente). Lo crea si falta y es la vigente. */
+export async function getCatalogFile(requested) {
+  const current = (await catalogView.get());
+  const version = requested || current.get('version');
+  if (catalogFiles.has(version)) return { version, text: catalogFiles.get(version) };
+  try {
+    const { buffer } = await imageStore.download(catalogFilePath(version));
+    const text = buffer.toString('utf8');
+    catalogFiles.set(version, text);
+    return { version, text };
+  } catch {
+    if (version !== current.get('version')) throw new HttpError(404, 'not_found', `No existe la versión ${version} del catálogo`);
+    await writeCatalogFile(version);
+    if (!catalogFiles.has(version)) catalogFiles.set(version, catalogJson(current));
+    return { version, text: catalogFiles.get(version) };
+  }
+}
+
 export async function ensureCatalogView() {
   // Versiones anteriores guardaban la URL directa de la imagen en el catálogo público: se borra
   const legacy = await products.where('imageUrl', '!=', null).get();
@@ -219,6 +268,7 @@ export async function publishImage({ productId, buffer, name, channels, actor, f
     return cv;
   });
 
+  await writeCatalogFile(catalogVersion);
   const rc = await signal(catalogVersion);
   return { product: serialize(await ref.get()), catalogVersion, remoteConfig: rc };
 }
@@ -256,6 +306,7 @@ export async function updateProduct({ productId, name, channels, status, actor }
     return cv;
   });
 
+  if (catalogVersion) await writeCatalogFile(catalogVersion);
   const rc = catalogVersion ? await signal(catalogVersion) : undefined;
   return { product: serialize(await ref.get()), catalogVersion, unchanged: catalogVersion === null, remoteConfig: rc };
 }

@@ -19,6 +19,13 @@
           <option value="empresas">Canales Empresas</option>
         </select>
       </label>
+      <label>Catálogo
+        <select id="mode" title="Escenario de prueba: qué lee la app para enterarse de los cambios">
+          <option value="document">Firestore · documento único</option>
+          <option value="remoteconfig">Remote Config + archivo</option>
+          <option value="collection">Firestore · colección</option>
+        </select>
+      </label>
       <span id="conn" class="pill">conectando…</span>
     </div>
   </header>
