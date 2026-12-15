@@ -70,7 +70,10 @@ try {
   const r = await publish('tarjeta-oro', img);
   const { doc, receivedAt } = await pending;
   check(r.status === 201, 'publicar imagen nueva → 201', `v${before} → v${r.body.product?.imageVersion}`);
-  check(doc.imageUrl.includes(`v${before + 1}.png`), 'la URL cambia con la versión (nombre inmutable)');
+  check(new RegExp(`/v${before + 1}-[0-9a-f]{32}\\.png$`).test(doc.imagePath), 'la URL cambia con la versión (nombre inmutable y no adivinable)', doc.imagePath);
+  const guessed = doc.imageUrl.replace(/-[0-9a-f]{32}(?=\.png)/, '');
+  const g = await fetch(guessed);
+  check(!g.ok, 'adivinar la URL sin la huella no funciona', `HTTP ${g.status}`);
   console.log(`  ⏱  publicación → aviso en el listener: ${receivedAt - t0} ms (incluye validación y subida)`);
   console.log(`  ⏱  commit en Firestore → aviso: ${receivedAt - doc.updatedAt.toMillis()} ms`);
 

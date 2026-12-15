@@ -4,7 +4,7 @@ Un **portal** publica la foto de una tarjeta. El **Backend Canales** la valida y
 
 ```
 Portal (admin.html) ──token Entra ID──▶ Backend Canales (Node/Express)
-  simula PowerApps                        ├─▶ Azure Blob Storage   cards/<id>/v<N>.webp  (inmutable, caché 1 año)
+  simula PowerApps                        ├─▶ Azure Blob Storage   cards/<id>/v<N>-<huella>.webp  (inmutable, caché 1 año)
                                           ├─▶ Firestore            catálogo + auditoría (una transacción)
                                           └─▶ Remote Config        catalog_version (señal)
 App (index.html) ◀── aviso en vivo por listener de Firestore ── descarga solo la versión nueva desde Blob
@@ -215,6 +215,9 @@ Ver `.env.example`. Las principales:
 
 - La cuenta de Azure tiene las **claves compartidas desactivadas**: solo se accede con identidad de Entra ID.
 - El contenedor permite leer una imagen conociendo su URL, pero no listar el contenido ni escribir.
+- **Nombres no adivinables**: cada archivo se llama `v<N>-<huella>.<ext>`, con 32 caracteres hexadecimales (128 bits) del SHA-256 de la imagen. Conocer el producto y la versión no basta para deducir la URL; `test:e2e` lo verifica. Así no se puede ver el arte de una tarjeta antes de que el catálogo la publique.
+- Si hay imágenes publicadas con el esquema antiguo (`vN.ext`), `npm run migrate:names` las vuelve a publicar como una versión nueva con nombre no adivinable. Las apps reciben el cambio en vivo. Los archivos antiguos no se borran.
+- Lectura pública por URL: es aceptable para arte de marketing. Si Seguridad exige un contenedor privado, ver la Opción B (Front Door Premium con Private Link); solo cambia `IMAGE_PUBLIC_BASE_URL`.
 - Azure CLI está **preautorizado** como cliente de la API para obtener tokens de prueba sin navegador:
   ```powershell
   $env:ACCESS_TOKEN = az account get-access-token --scope "api://<ENTRA_CLIENT_ID>/access_as_user" --query accessToken -o tsv

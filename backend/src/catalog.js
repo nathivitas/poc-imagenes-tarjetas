@@ -95,7 +95,7 @@ async function signal(catalogVersion) {
  * 1. valida la imagen  2. la sube con nombre versionado e inmutable
  * 3. en una transacción: actualiza el catálogo, sube la versión global y registra la auditoría
  */
-export async function publishImage({ productId, buffer, name, channels, actor }) {
+export async function publishImage({ productId, buffer, name, channels, actor, force = false }) {
   assertProductId(productId);
   const nameIn = parseName(name);
   const channelsIn = parseChannels(channels);
@@ -108,12 +108,14 @@ export async function publishImage({ productId, buffer, name, channels, actor })
   }
   // Misma foto que la vigente → no se crea versión (las fotos casi no cambian)
   const same = (k, v) => v === undefined || JSON.stringify(current.get(k)) === JSON.stringify(v);
-  if (current.exists && current.get('imageSha256') === img.sha256 && same('name', nameIn) && same('channels', channelsIn)) {
+  if (!force && current.exists && current.get('imageSha256') === img.sha256 && same('name', nameIn) && same('channels', channelsIn)) {
     return { unchanged: true, product: serialize(current) };
   }
 
   const version = (current.exists ? current.get('imageVersion') : 0) + 1;
-  const imagePath = `cards/${productId}/v${version}.${img.ext}`;
+  // Nombre no adivinable: la huella (128 bits del SHA-256) impide deducir la URL de una versión
+  // que aún no se ha compartido, p. ej. el arte de una tarjeta antes de su lanzamiento.
+  const imagePath = `cards/${productId}/v${version}-${img.sha256.slice(0, 32)}.${img.ext}`;
 
   // Nombre versionado; el store nunca sobrescribe un archivo existente
   await imageStore.save(imagePath, buffer, {

@@ -5,6 +5,7 @@
 import { config } from './config.js';
 import { HttpError } from './errors.js';
 
+const asciiSafe = (v) => (/^[\x20-\x7e]*$/.test(String(v)) ? String(v) : encodeURIComponent(String(v)));
 const conflict = () => new HttpError(409, 'version_conflict', 'Otra publicación tomó esta versión; reintenta');
 
 async function firebaseStore() {
@@ -53,7 +54,8 @@ async function azureStore() {
       try {
         await cont.getBlockBlobClient(path).uploadData(buffer, {
           blobHTTPHeaders: { blobContentType: contentType, blobCacheControl: cacheControl },
-          metadata: Object.fromEntries(Object.entries(metadata).map(([k, v]) => [k.toLowerCase(), String(v)])),
+          // Los metadatos de Azure viajan como cabeceras HTTP: solo ASCII (se codifican tildes, ñ, etc.)
+          metadata: Object.fromEntries(Object.entries(metadata).map(([k, v]) => [k.toLowerCase(), asciiSafe(v)])),
           conditions: { ifNoneMatch: '*' }, // solo si no existe
         });
       } catch (err) {
