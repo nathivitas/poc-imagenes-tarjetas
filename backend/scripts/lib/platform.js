@@ -1,6 +1,7 @@
 // Utilidades multiplataforma (Windows, macOS, Linux) para los scripts de setup.
 import { execSync } from 'node:child_process';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { AzureCliCredential } from '@azure/identity';
 
 const isWin = process.platform === 'win32';
@@ -74,4 +75,33 @@ export function updateEnv(vars) {
     env = re.test(env) ? env.replace(re, `${k}=${v}`) : `${env.trimEnd()}\n${k}=${v}\n`;
   }
   writeFileSync('.env', env);
+}
+
+// ---------- Google Cloud: token de la sesión de `npx firebase login` ----------
+// Usa los módulos de firebase-tools (la misma sesión que el CLI), sin copiar credenciales.
+
+export async function googleToken() {
+  const require = createRequire(`${process.cwd()}/`);
+  const auth = require('firebase-tools/lib/auth.js');
+  const { CLOUD_PLATFORM } = require('firebase-tools/lib/scopes.js');
+  const account = auth.getGlobalDefaultAccount();
+  if (!account) throw new Error('No hay sesión de Firebase. Ejecuta: npx firebase login');
+  const t = await auth.getAccessToken(account.tokens.refresh_token, [CLOUD_PLATFORM]);
+  return t.access_token ?? t;
+}
+
+/** Llamada REST a una API de Google Cloud con el token de la sesión del CLI. */
+export async function gcp(method, url, body) {
+  const res = await fetch(url, {
+    method,
+    headers: { authorization: `Bearer ${await googleToken()}`, ...(body ? { 'content-type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(`${method} ${url.split('?')[0]} → ${res.status}: ${data.error?.message ?? res.statusText}`);
+    err.status = res.status;
+    throw err;
+  }
+  return data;
 }

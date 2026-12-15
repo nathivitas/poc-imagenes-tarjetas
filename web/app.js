@@ -8,10 +8,26 @@ import { firebaseConfig, useEmulators, emulators, appCheckSiteKey } from '/fireb
 
 const app = initializeApp(firebaseConfig);
 
+// App Check: antes de usar Firestore, para que cada solicitud lleve el token que prueba que
+// viene de esta app (reCAPTCHA Enterprise, invisible para el usuario).
+const acStatus = (text, cls = '') => {
+  const el = document.getElementById('s-ac');
+  el.textContent = text;
+  el.className = cls;
+};
 if (appCheckSiteKey && !useEmulators) {
-  const { initializeAppCheck, ReCaptchaEnterpriseProvider } =
+  const { initializeAppCheck, ReCaptchaEnterpriseProvider, getToken } =
     await import('https://www.gstatic.com/firebasejs/13.5.1/firebase-app-check.js');
-  initializeAppCheck(app, { provider: new ReCaptchaEnterpriseProvider(appCheckSiteKey), isTokenAutoRefreshEnabled: true });
+  const appCheck = initializeAppCheck(app, {
+    provider: new ReCaptchaEnterpriseProvider(appCheckSiteKey),
+    isTokenAutoRefreshEnabled: true,
+  });
+  acStatus('verificando…');
+  getToken(appCheck)
+    .then(() => acStatus('verificado ✓', 'ok'))
+    .catch((err) => acStatus(`sin token (${err.code ?? err.message})`, 'bad'));
+} else {
+  acStatus(useEmulators ? 'no aplica (emuladores)' : 'desactivado');
 }
 
 // En web la persistencia viene apagada: se activa aquí (catálogo disponible sin conexión)

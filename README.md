@@ -82,6 +82,7 @@ Copy-Item .env.example .env
 npm run setup:real -- <project-id-de-firebase>    # proyecto Firebase y app web
 npm run setup:azure                               # cuenta de almacenamiento y contenedor
 npm run setup:entra                               # inicio de sesión del portal con Entra ID
+npm run setup:appcheck                            # App Check para la app (usa la sesión de npx firebase login)
 ```
 
 Los tres scripts se pueden repetir sin riesgo: si los recursos ya existen, los reutilizan y no crean nada nuevo. `setup:azure` acepta `-- --subscription <id> --region eastus2 --group rg-poc-tarjetas`.
@@ -158,6 +159,7 @@ Con `service-account.json` y `.env` copiados, la otra persona solo necesita el a
 | Windows Defender pregunta por Node.js | Permitir en **redes privadas** |
 | La app dice "desde caché / sin conexión" | Revisa la conexión o el proxy corporativo: Firestore necesita salida a `firestore.googleapis.com:443` |
 | El portal dice "Inicia sesión con Microsoft" después de publicar | El token venció: vuelve a iniciar sesión |
+| La app muestra **App Check: sin token** | El dominio no está permitido en la clave (`npm run setup:appcheck -- --domain <dominio>`), o un bloqueador de anuncios impide cargar reCAPTCHA |
 | `413 · La imagen supera el máximo de 500 KB` | Exporta la imagen en WebP o JPEG, o sube `MAX_IMAGE_BYTES` en `.env` |
 
 ---
@@ -225,6 +227,22 @@ Ver `.env.example`. Las principales:
   ```
   Antes de producción hay que quitarlo: registro de la app → Exponer una API → Aplicaciones cliente autorizadas.
 
+### App Check
+
+`npm run setup:appcheck` deja App Check listo para la app web:
+
+1. Habilita las APIs de reCAPTCHA Enterprise y de App Check.
+2. Crea la clave `poc-tarjetas-web` para `localhost`, de tipo puntuación e invisible para el usuario.
+3. Registra la clave para la app web.
+4. Escribe `APP_CHECK_SITE_KEY` en `.env`.
+
+La app obtiene un token antes de leer Firestore y muestra el estado en el panel: **App Check · verificado ✓**.
+
+- **Modo monitoreo** (el de la PoC): Firestore registra las solicitudes verificadas y no verificadas, pero no bloquea ninguna. Las métricas están en Consola de Firebase → App Check → APIs.
+- **Modo aplicación**: `npm run setup:appcheck -- --enforce` rechaza las solicitudes sin token. Ojo: `check:rules` y `test:e2e` dejarían de funcionar contra el proyecto real, porque corren desde Node sin App Check. Para volver: ejecutar `setup:appcheck` sin `--enforce`.
+- Para un dominio real: `npm run setup:appcheck -- --domain canales.banco.com`.
+- App Check protege los servicios de Firebase (Firestore). **No protege las imágenes en Azure Blob**: para eso hacen falta los nombres no adivinables, o Front Door con WAF.
+
 ### Cobertura de los escenarios de la PoC
 
 | # | Escenario | Dónde se verifica |
@@ -235,6 +253,6 @@ Ver `.env.example`. Las principales:
 | 4 | Publicar con la app cerrada | Manual: cerrar la pestaña, publicar y reabrir |
 | 5 | Sin conexión | Manual: DevTools → Network → Offline y recargar |
 | 6 | Escribir desde un cliente | `check:rules` |
-| 7 | Solicitud sin App Check | Pendiente: definir `APP_CHECK_SITE_KEY` y revisar en modo monitoreo |
+| 7 | Solicitud sin App Check | `check:rules` y `test:e2e` usan el SDK desde Node, sin App Check: aparecen como **no verificadas** en las métricas. La app web aparece como verificada |
 | 8 | La web refleja el cambio | La demo |
 | 9 | Rama B (Front Door) | Pendiente: solo cambia `IMAGE_PUBLIC_BASE_URL` |

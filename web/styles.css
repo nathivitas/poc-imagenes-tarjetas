@@ -20,6 +20,7 @@ main { display:grid; grid-template-columns: 1fr 340px; gap:24px; padding:24px 32
 aside { background:#fff; border:1px solid var(--line); border-radius:12px; padding:16px; align-self:start; }
 .stats { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin:0 0 16px; }
 .stats div { background:var(--bg); border-radius:8px; padding:8px 10px; }
+dd.ok { color:var(--ok); } dd.bad { color:#cf222e; }
 dt { font-size:12px; color:var(--muted); } dd { margin:2px 0 0; font-weight:600; font-variant-numeric:tabular-nums; }
 .log { list-style:none; margin:0; padding:0; max-height:55vh; overflow:auto; font:12px/1.5 ui-monospace, Menlo, monospace; }
 .log li { padding:6px 0; border-top:1px solid var(--line); } .log time { color:var(--muted); margin-right:6px; }
