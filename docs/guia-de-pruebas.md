@@ -8,6 +8,8 @@ Esta guía explica cómo probar, paso a paso, cómo se entera la app de que camb
 | **Remote Config + archivo** (A2 con Firebase, B sin Front Door con Azure) | Remote Config avisa la versión; la app baja `catalog/vN.json` | Probado |
 | **Colección** | Listener de Firestore sobre la colección de productos | Probado · comparación |
 
+**¿Clonaste el repositorio y no tienes acceso a las cuentas de la PoC?** Ve a [Probar en local: tres niveles](#probar-en-local-tres-niveles): sin ninguna cuenta, con tu tenant de Entra ID o con tus propias cuentas.
+
 En los tres casos: las imágenes viven aparte (privadas, versionadas, livianas), nada se empaqueta en la app, no hay polling y ninguna URL de imagen se puede usar por fuera de la app.
 
 - [1. Enlaces](#1-enlaces)
@@ -15,7 +17,7 @@ En los tres casos: las imágenes viven aparte (privadas, versionadas, livianas),
 - [3. Pros y contras](#3-pros-y-contras)
 - [4. Dónde quedan las imágenes y el catálogo en el dispositivo](#4-dónde-quedan-las-imágenes-y-el-catálogo-en-el-dispositivo)
 - [5. Paso a paso en Azure Container Apps](#5-paso-a-paso-en-azure-container-apps)
-- [6. Paso a paso desde el repositorio](#6-paso-a-paso-desde-el-repositorio)
+- [6. Paso a paso desde el repositorio](#6-paso-a-paso-desde-el-repositorio) · [probar en local sin cuentas](#probar-en-local-tres-niveles)
 - [7. Resultados medidos](#7-resultados-medidos)
 - [8. Cambiar el modo por defecto](#8-cambiar-el-modo-por-defecto)
 - [9. Prueba de la app Flutter en Android (emulador)](#9-prueba-de-la-app-flutter-en-android-emulador)
@@ -353,11 +355,97 @@ Repite las pruebas 1 a 7 con los enlaces de la columna **Azure** (franja azul). 
 
 Repositorio: <https://github.com/nathivitas/poc-imagenes-tarjetas>. Funciona en Windows (PowerShell) y macOS (Terminal); la instalación está en el [README](../README.md).
 
-### Probar en local
+### Probar en local: tres niveles
 
-**Sin cuentas** (quien clona el repositorio): `npm ci` y `npm run local`. Levanta los emuladores de Firebase, carga 3 tarjetas y arranca el backend con inicio de sesión simulado (en el portal eliges usuario y rol). Abre <http://localhost:3000/admin.html> y <http://localhost:3000/>. Remote Config, App Check, Azure Blob y Entra ID no están en este modo. Detalle en el [README](../README.md#probar-en-local-sin-cuentas-lo-más-rápido).
+Para quien clona el repositorio. El código no contiene datos de ninguna cuenta: los scripts crean todo en las cuentas con las que inicias sesión. Elige el nivel según qué quieras ver:
 
-**Con los servicios reales** (requiere `.env` y `service-account.json`):
+| Nivel | Qué necesitas | Qué ves | Qué no ves |
+|---|---|---|---|
+| **1. Sin cuentas** | Node.js 22.9+, Git, Java 21+ | Portal, backend y app en tu equipo; publicar, retirar, reactivar, canales, sin conexión; inicio de sesión **simulado** | Remote Config en vivo, App Check, Azure Blob, inicio de sesión de Microsoft |
+| **2. Con tu tenant de Entra ID** | Lo del nivel 1 + Azure CLI y poder registrar aplicaciones en tu tenant | Todo lo del nivel 1, con **inicio de sesión real de Microsoft** | Remote Config en vivo, App Check, Azure Blob |
+| **3. Con tus cuentas de Azure y Firebase** | Proyecto de Firebase, suscripción de Azure y tenant | Todo, igual que los despliegues de la PoC | — |
+
+```mermaid
+flowchart LR
+  subgraph N1["1 · Sin cuentas: npm run local"]
+    P1["Portal<br/>identidad simulada"] --> B1["Backend<br/>localhost:3000"]
+    B1 --> E1[("Emuladores<br/>Firestore + Storage")]
+    E1 -. aviso en vivo .-> A1["App web"]
+  end
+  subgraph N2["2 · Tu tenant: setup:entra -- --local"]
+    M2["Microsoft<br/>tu tenant"] --> P2["Portal"] --> B2["Backend<br/>localhost:3000"]
+    B2 --> E2[("Emuladores")]
+    E2 -. aviso en vivo .-> A2["App web"]
+  end
+  subgraph N3["3 · Tus cuentas: secciones 1 a 9 del README"]
+    M3["Microsoft<br/>tu tenant"] --> P3["Portal"] --> B3["Backend<br/>Container Apps o local"]
+    B3 --> F3[("Tu Firebase<br/>Firestore + Remote Config")]
+    B3 --> Z3[("Tu almacén<br/>Azure Blob o Firebase")]
+    F3 -. aviso en vivo .-> A3["App web y Flutter"]
+  end
+```
+
+#### Nivel 1 · Sin cuentas
+
+```powershell
+git clone https://github.com/nathivitas/poc-imagenes-tarjetas.git
+cd poc-imagenes-tarjetas
+npm ci
+npm run local
+```
+
+1. Espera la línea `Backend Canales en http://localhost:3000 (auth=dev, …)` (unos 5 segundos).
+2. Abre lado a lado el portal <http://localhost:3000/admin.html> y la app <http://localhost:3000/>. Los datos de los emuladores están en <http://localhost:4000>.
+3. Arriba a la derecha del portal están **Usuario** y **Rol**: escribe cualquier nombre (queda en la auditoría) y deja el rol `CardImages.Publish`.
+4. **Publicar:** en *Producto (id)* escribe o elige `tarjeta-oro`, pulsa **Generar diseño de prueba** y **Publicar**. La app cambia la imagen sola, sin recargar, en menos de un segundo. En *Eventos*: `tarjeta-oro: imagen v1 → v2`.
+5. **Retirar y reactivar** Tarjeta Platinum: desaparece de la app y vuelve con su imagen.
+6. **Canal:** en la app, cambia entre Persona y Empresas.
+7. **Sin permiso:** cambia el rol a `Viewer (sin permiso)` y prueba publicar o retirar: el backend responde **403**.
+8. **Sin conexión:** sigue la [prueba 6](#prueba-6--sin-conexión-y-dónde-quedan-las-imágenes) con `http://localhost:3000`.
+9. Para detener: **Ctrl+C**. Los datos se borran; al volver a iniciar se cargan otra vez las 3 tarjetas.
+
+Diferencias con los despliegues:
+- **Remote Config** no tiene emulador. Con `?modo=remoteconfig` la app carga el catálogo al abrir, pero no recibe avisos en vivo.
+- **App Check** está apagado, para que la app cargue las imágenes sin reCAPTCHA. Por eso `/catalog` y `/images/url` abiertos a mano responden **200**, y la [prueba 7](#prueba-7--ninguna-url-usable) solo se cumple en parte. `npm run poc:emu` sí comprueba el 401: arranca su propio backend con App Check exigido.
+- La identidad simulada **solo funciona en local**. Los despliegues la rechazan con **401**.
+
+#### Nivel 2 · Con tu tenant de Entra ID
+
+```powershell
+az login --tenant <tu-tenant-id> --scope https://graph.microsoft.com//.default
+npm run setup:entra -- --local
+npm run local
+```
+
+1. `setup:entra -- --local` crea en tu tenant la aplicación `poc-tarjetas-portal` con el rol `CardImages.Publish`, te asigna el rol y escribe tus valores en `.env.local` (no se sube a git). Se puede repetir sin riesgo.
+2. `npm run local` lee `.env.local`: la línea de inicio dice `auth=entra` y el portal muestra **Iniciar sesión con Microsoft** en lugar de Usuario y Rol.
+3. Inicia sesión y repite los pasos 4 a 8 del nivel 1. En la auditoría aparece tu cuenta.
+4. **Sin el rol:** pide a otra persona de tu tenant que inicie sesión sin asignarle el rol. Entra ID no la deja entrar, porque la aplicación solo admite usuarios asignados. Para darle acceso: Entra ID → Aplicaciones empresariales → `poc-tarjetas-portal` → Usuarios y grupos → `CardImages.Publish`.
+5. Para volver al nivel 1, borra `.env.local`.
+
+El id del tenant está en el portal de Azure → **Microsoft Entra ID** → *Id. de inquilino*. Con una cuenta personal de Microsoft, es el tenant que se creó con tu suscripción de Azure.
+
+#### Nivel 3 · Con tus cuentas de Azure y Firebase
+
+Sigue las secciones 1 a 9 del [README](../README.md#con-tus-propias-cuentas-de-azure-y-firebase-todo-real): generas tu propia clave `service-account.json` y tu `.env` con `setup:real`, `setup:azure`, `setup:entra` y `setup:appcheck`, y despliegas con `npm run rebuild:azure`. Después, las pruebas 1 a 8 de la [sección 5](#5-paso-a-paso-en-azure-container-apps) con tus enlaces. `npm run teardown:azure` borra todo lo de Azure al terminar.
+
+#### Resultados (15 dic 2026, clon limpio del repositorio público, sin `.env` ni claves)
+
+| Prueba | Resultado |
+|---|---|
+| Nivel 1: arranque de `npm run local` | listo en ~5 s, con 3 tarjetas |
+| Nivel 1: publicar desde el portal | la app cambió la imagen 267 ms después del clic, sin recargar |
+| Nivel 1: rol `Viewer` / sin usuario | 403 / 401 |
+| Nivel 2: token real de Entra | 200; retiró una tarjeta |
+| Nivel 2: identidad simulada | 401 |
+| Despliegues: identidad simulada y token falso sin firma | 401 en los dos |
+| `npm run poc:emu` | 59 de 59 |
+
+No se pudo automatizar la ventana de inicio de sesión de Microsoft (la completa una persona); la dirección de retorno de `localhost:3000` queda registrada por `setup:entra`.
+
+### Con los servicios reales
+
+Requiere `.env` y `service-account.json`:
 
 ```powershell
 npm install
@@ -375,7 +463,7 @@ Abre las mismas pruebas con:
 
 | Comando | Qué prueba | Dónde |
 |---|---|---|
-| `npm run poc:emu` | Reglas, publicación, retiro, auditoría, documento único = colección, `/catalog` sin App Check → 401, portal sin URL. Corre la prueba de punta a punta en modo documento y en modo colección | Emuladores, sin nube |
+| `npm run poc:emu` | Arranca su propio backend con App Check exigido. Reglas, publicación, retiro, auditoría, documento único = colección, `/catalog` sin App Check → 401, portal sin URL. Corre la prueba de punta a punta en modo documento y en modo colección | Emuladores, sin nube |
 | `npm run test:e2e` | Lo mismo contra el proyecto real | Firebase real |
 | `npm run check:images -- --url <app>` | Ninguna imagen se puede ver ni encontrar por fuera de la app: almacén, firmas, catálogo (documento, colección y archivo), `/images/url`, `/catalog`, portal y páginas | Proyecto real y app desplegada |
 | `npm run check:rules` | Las apps solo leen; nadie escribe sin identidad | Firebase real |
