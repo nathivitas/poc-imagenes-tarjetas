@@ -1,0 +1,127 @@
+// Prueba de punta a punta (escenarios 1, 2, 3 y 6 de la PoC) contra los emuladores.
+// Levanta el backend, abre un listener como lo haría la app y publica por HTTP.
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { collection, onSnapshot } from 'firebase/firestore';
+import { clientSdk } from './client.js';
+import { renderCard, randomColors } from './cards.js';
+import { imageStore } from '../src/imageStore.js';
+
+const PORT = 3999;
+const BASE = `http://localhost:${PORT}`;
+const PUBLISHER = { 'x-dev-user': 'ana.funcional@banco.test', 'x-dev-roles': 'CardImages.Publish' };
+let failures = 0;
+const check = (ok, label, extra = '') => {
+  console.log(`${ok ? '✔' : '✘'} ${label}${extra ? `  ${extra}` : ''}`);
+  if (!ok) failures++;
+};
+
+// --- backend ---
+const server = spawn(process.execPath, [fileURLToPath(new URL('../src/server.js', import.meta.url))], {
+  // El E2E usa identidades de prueba por cabecera, aunque .env tenga AUTH_MODE=entra
+  env: { ...process.env, PORT: String(PORT), AUTH_MODE: 'dev' },
+  stdio: ['ignore', 'pipe', 'inherit'],
+});
+await new Promise((resolve, reject) => {
+  server.stdout.on('data', (d) => d.toString().includes('Backend Canales') && resolve());
+  server.on('exit', (code) => reject(new Error(`backend terminó con código ${code}`)));
+});
+
+// --- "app": listener sobre el catálogo ---
+const { db } = clientSdk();
+const state = new Map();
+const waiters = [];
+const unsubscribe = onSnapshot(collection(db, 'cardProducts'), (snap) => {
+  const now = Date.now();
+  for (const ch of snap.docChanges()) {
+    const d = ch.doc.data();
+    state.set(ch.doc.id, d);
+    for (const w of [...waiters]) {
+      if (w.match(ch.doc.id, d)) {
+        waiters.splice(waiters.indexOf(w), 1);
+        w.resolve({ doc: d, receivedAt: now });
+      }
+    }
+  }
+});
+const waitFor = (match, ms = 10_000) =>
+  new Promise((resolve, reject) => {
+    const w = { match, resolve };
+    waiters.push(w);
+    setTimeout(() => reject(new Error('timeout esperando el aviso del listener')), ms);
+  });
+
+async function publish(productId, buffer, headers = PUBLISHER, fields = {}) {
+  const form = new FormData();
+  form.append('image', new Blob([buffer]), 'card.png');
+  for (const [k, v] of Object.entries(fields)) form.append(k, v);
+  const res = await fetch(`${BASE}/api/cards/${productId}/image`, { method: 'POST', body: form, headers });
+  return { status: res.status, body: await res.json() };
+}
+
+try {
+  await waitFor((id) => id === 'tarjeta-oro');
+  const before = state.get('tarjeta-oro').imageVersion;
+
+  // Escenarios 1 y 2: publicar con la app abierta; vN → vN+1
+  const img = await renderCard({ name: 'Tarjeta Oro', colors: randomColors() }, 'e2e');
+  const pending = waitFor((id, d) => id === 'tarjeta-oro' && d.imageVersion === before + 1);
+  const t0 = Date.now();
+  const r = await publish('tarjeta-oro', img);
+  const { doc, receivedAt } = await pending;
+  check(r.status === 201, 'publicar imagen nueva → 201', `v${before} → v${r.body.product?.imageVersion}`);
+  check(doc.imageUrl.includes(`v${before + 1}.png`), 'la URL cambia con la versión (nombre inmutable)');
+  console.log(`  ⏱  publicación → aviso en el listener: ${receivedAt - t0} ms (incluye validación y subida)`);
+  console.log(`  ⏱  commit en Firestore → aviso: ${receivedAt - doc.updatedAt.toMillis()} ms`);
+
+  const imgRes = await fetch(doc.imageUrl);
+  const cc = imgRes.headers.get('cache-control') ?? '';
+  check(imgRes.ok && imgRes.headers.get('content-type')?.startsWith('image/png'), 'la imagen se descarga', `${img.length} B`);
+  check(cc.includes('immutable') || cc.includes('max-age=31536000'), 'Cache-Control largo en la imagen', cc || '(el emulador no devuelve la cabecera)');
+  const meta = await imageStore.info(doc.imagePath);
+  check(meta.cacheControl === 'public, max-age=31536000, immutable', `Cache-Control guardado en el objeto (${imageStore.provider})`, meta.cacheControl);
+
+  // Misma foto otra vez → no crea versión
+  const dup = await publish('tarjeta-oro', img);
+  check(dup.status === 200 && dup.body.unchanged, 'misma foto → sin versión nueva');
+
+  // Validaciones
+  const bad = await publish('tarjeta-oro', Buffer.from('no soy una imagen'));
+  check(bad.status === 415, 'archivo que no es imagen → 415');
+  const sharp = (await import('sharp')).default;
+  const square = await sharp({ create: { width: 800, height: 800, channels: 3, background: '#888' } }).png().toBuffer();
+  const sq = await publish('tarjeta-oro', square);
+  check(sq.status === 422, 'proporción distinta a tarjeta → 422');
+  const noRole = await publish('tarjeta-oro', img, { 'x-dev-user': 'juan@banco.test', 'x-dev-roles': 'Viewer' });
+  check(noRole.status === 403, 'usuario sin rol publicador → 403');
+  const anon = await publish('tarjeta-oro', img, {});
+  check(anon.status === 401, 'sin identidad → 401');
+  const missing = await publish('tarjeta-nueva', img);
+  check(missing.status === 400, 'producto nuevo sin name/channels → 400');
+
+  // Escenario 3: retirar → desaparece en vivo, el archivo sigue en el storage
+  const retired = waitFor((id, d) => id === 'tarjeta-platinum' && d.status === 'retired');
+  const rr = await fetch(`${BASE}/api/cards/tarjeta-platinum/retire`, { method: 'POST', headers: PUBLISHER });
+  const { doc: pd } = await retired;
+  check(rr.status === 200, 'retirar producto → aviso en vivo con status=retired');
+  const { exists } = await imageStore.info(pd.imagePath);
+  check(exists, 'el archivo sigue en el storage después de retirar', pd.imagePath);
+  const back = waitFor((id, d) => id === 'tarjeta-platinum' && d.status === 'active');
+  await fetch(`${BASE}/api/cards/tarjeta-platinum/reactivate`, { method: 'POST', headers: PUBLISHER });
+  await back;
+  check(true, 'reactivar producto → aviso en vivo con status=active');
+
+  // Trazabilidad
+  const audit = await (await fetch(`${BASE}/api/audit?productId=tarjeta-oro`, { headers: PUBLISHER })).json();
+  const last = audit.items[0];
+  check(last?.actor?.name === 'ana.funcional@banco.test' && last.action === 'publish_image', 'auditoría: quién, qué y cuándo', `${last?.action} por ${last?.actor?.name} @ ${last?.at}`);
+} catch (err) {
+  console.error('✘', err.message);
+  failures++;
+} finally {
+  unsubscribe();
+  server.kill();
+}
+
+console.log(failures ? `\n${failures} verificación(es) fallaron` : '\nE2E OK');
+process.exit(failures ? 1 : 0);

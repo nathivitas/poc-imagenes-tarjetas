@@ -1,0 +1,15 @@
+rules_version = '2';
+// Solo el Backend Canales (Admin SDK, que no pasa por reglas) escribe.
+// Las apps solo leen el catálogo. Todo lo demás está cerrado.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /cardProducts/{productId} {
+      allow read: if true;   // arte de producto, sin datos de clientes
+      allow write: if false;
+    }
+    // auditLog, catalogMeta y cualquier otra colección: sin acceso desde clientes
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

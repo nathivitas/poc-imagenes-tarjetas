@@ -1,0 +1,17 @@
+node_modules/
+.DS_Store
+.vscode/
+
+# Secretos y configuración local
+.env
+.env.*
+!.env.example
+!.env.emulators
+service-account*.json
+*.pem
+
+# Generados
+*-debug.log
+.firebase/
+backend/sample-images/
+tmp/

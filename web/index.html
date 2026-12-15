@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PoC · Tarjetas en vivo</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Catálogo de tarjetas</h1>
+      <p class="sub">Canal Digital de prueba: la pantalla cambia sola cuando el backend publica.</p>
+    </div>
+    <div class="controls">
+      <label>Canal
+        <select id="channel">
+          <option value="persona">Canales Persona</option>
+          <option value="empresas">Canales Empresas</option>
+        </select>
+      </label>
+      <span id="conn" class="pill">conectando…</span>
+    </div>
+  </header>
+
+  <main>
+    <section id="grid" class="grid" aria-live="polite"></section>
+    <aside>
+      <h2>Eventos</h2>
+      <dl class="stats">
+        <div><dt>Avisos recibidos</dt><dd id="s-events">0</dd></div>
+        <div><dt>Imágenes descargadas</dt><dd id="s-downloads">0</dd></div>
+        <div><dt>Último aviso</dt><dd id="s-latency">—</dd></div>
+        <div><dt>Remote Config</dt><dd id="s-rc">no configurado</dd></div>
+      </dl>
+      <ol id="log" class="log"></ol>
+    </aside>
+  </main>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

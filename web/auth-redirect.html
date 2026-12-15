@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<html lang="es">
+<head><meta charset="utf-8"><title>Iniciando sesión…</title></head>
+<body>
+  <p>Iniciando sesión…</p>
+  <!-- MSAL v5: la ventana emergente devuelve la respuesta de Entra ID al portal -->
+  <script src="/vendor/msal-redirect-bridge.min.js"></script>
+  <script>
+    msalRedirectBridge.broadcastResponseToMainFrame().catch((e) => { document.body.textContent = e.message; });
+  </script>
+</body>
+</html>

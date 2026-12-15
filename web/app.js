@@ -1,0 +1,144 @@
+// Cliente web de la PoC: listener de Firestore (aviso en vivo) + caché persistente del catálogo.
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js';
+import {
+  initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
+  connectFirestoreEmulator, collection, onSnapshot,
+} from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
+import { firebaseConfig, useEmulators, emulators, appCheckSiteKey } from '/firebase-config.js';
+
+const app = initializeApp(firebaseConfig);
+
+if (appCheckSiteKey && !useEmulators) {
+  const { initializeAppCheck, ReCaptchaEnterpriseProvider } =
+    await import('https://www.gstatic.com/firebasejs/13.5.1/firebase-app-check.js');
+  initializeAppCheck(app, { provider: new ReCaptchaEnterpriseProvider(appCheckSiteKey), isTokenAutoRefreshEnabled: true });
+}
+
+// En web la persistencia viene apagada: se activa aquí (catálogo disponible sin conexión)
+const db = initializeFirestore(app, {
+  localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
+});
+if (useEmulators) connectFirestoreEmulator(db, ...emulators.firestore);
+
+// ---------- estado y UI ----------
+const $ = (id) => document.getElementById(id);
+const products = new Map(); // productId → datos del catálogo
+const shownVersion = new Map(); // productId → imageVersion pintada (evita descargas repetidas)
+const stats = { events: 0, downloads: 0 };
+let channel = localStorage.getItem('poc.channel') ?? 'persona';
+$('channel').value = channel;
+$('channel').addEventListener('change', (e) => {
+  channel = e.target.value;
+  localStorage.setItem('poc.channel', channel);
+  render();
+});
+
+function log(msg) {
+  const li = document.createElement('li');
+  li.innerHTML = `<time>${new Date().toLocaleTimeString('es')}</time>`;
+  li.append(msg);
+  $('log').prepend(li);
+}
+
+function render(changedIds = new Set()) {
+  const grid = $('grid');
+  const visible = [...products.values()]
+    .filter((p) => p.status === 'active' && p.channels?.includes(channel))
+    .sort((a, b) => a.name.localeCompare(b.name, 'es'));
+
+  // quitar tarjetas que ya no corresponden (retiradas o de otro canal)
+  for (const el of grid.querySelectorAll('.card')) {
+    if (!visible.some((p) => p.productId === el.dataset.id)) el.remove();
+  }
+  for (const p of visible) {
+    let el = grid.querySelector(`.card[data-id="${p.productId}"]`);
+    if (!el) {
+      el = document.createElement('article');
+      el.className = 'card';
+      el.dataset.id = p.productId;
+      el.innerHTML = '<img alt=""><div class="meta"><span class="name"></span><span class="ver"></span></div>';
+      grid.append(el);
+    }
+    el.querySelector('.name').textContent = p.name;
+    el.querySelector('.ver').textContent = `v${p.imageVersion}`;
+    const img = el.querySelector('img');
+    img.alt = p.name;
+    // Solo se cambia la imagen si la versión es nueva: la URL versionada la cachea el navegador
+    if (shownVersion.get(p.productId) !== p.imageVersion) {
+      shownVersion.set(p.productId, p.imageVersion);
+      img.src = p.imageUrl;
+      stats.downloads++;
+    }
+    grid.append(el); // mantiene el orden
+    if (changedIds.has(p.productId)) {
+      el.classList.add('flash');
+      setTimeout(() => el.classList.remove('flash'), 1200);
+    }
+  }
+  if (!visible.length) grid.innerHTML = '<p class="empty">No hay tarjetas activas para este canal.</p>';
+  else grid.querySelector('.empty')?.remove();
+  $('s-events').textContent = stats.events;
+  $('s-downloads').textContent = stats.downloads;
+}
+
+// ---------- listener del catálogo (el "push") ----------
+let first = true;
+onSnapshot(collection(db, 'cardProducts'), { includeMetadataChanges: true }, (snap) => {
+  const conn = $('conn');
+  conn.textContent = snap.metadata.fromCache ? 'desde caché / sin conexión' : 'en vivo';
+  conn.className = `pill ${snap.metadata.fromCache ? 'cache' : 'live'}`;
+
+  const changes = snap.docChanges();
+  if (!changes.length) return;
+  const now = Date.now();
+  const changed = new Set();
+
+  for (const ch of changes) {
+    const p = ch.doc.data();
+    const prev = products.get(ch.doc.id);
+    if (ch.type === 'removed') products.delete(ch.doc.id);
+    else products.set(ch.doc.id, p);
+    changed.add(ch.doc.id);
+    if (first) continue;
+
+    stats.events++;
+    const lag = p.updatedAt ? now - p.updatedAt.toMillis() : null;
+    if (lag !== null) $('s-latency').textContent = `${lag} ms`;
+    let what = 'cambió';
+    if (!prev) what = 'nuevo producto';
+    else if (prev.status !== p.status) what = p.status === 'retired' ? 'retirado' : 'reactivado';
+    else if (prev.imageVersion !== p.imageVersion) what = `imagen v${prev.imageVersion} → v${p.imageVersion}`;
+    log(`${p.productId}: ${what}${lag !== null ? ` · ${lag} ms` : ''}`);
+  }
+  if (first) log(`catálogo inicial: ${products.size} productos (${snap.metadata.fromCache ? 'caché' : 'servidor'})`);
+  first = false;
+  render(changed);
+}, (err) => {
+  $('conn').textContent = `error: ${err.code}`;
+  log(`error del listener: ${err.message}`);
+});
+
+// ---------- Remote Config en tiempo real (opcional; no existe en los emuladores) ----------
+if (!useEmulators) {
+  try {
+    const { getRemoteConfig, fetchAndActivate, getValue, onConfigUpdate, activate } =
+      await import('https://www.gstatic.com/firebasejs/13.5.1/firebase-remote-config.js');
+    const rc = getRemoteConfig(app);
+    rc.settings.minimumFetchIntervalMillis = 60 * 60 * 1000;
+    const show = () => { $('s-rc').textContent = `catalog_version ${getValue(rc, 'catalog_version').asString() || '—'}`; };
+    await fetchAndActivate(rc); // fetch al iniciar: cubre lo publicado mientras la página estaba cerrada
+    show();
+    onConfigUpdate(rc, {
+      next: async (update) => {
+        await activate(rc);
+        show();
+        log(`Remote Config: cambió ${[...update.getUpdatedKeys()].join(', ')}`);
+      },
+      error: (err) => log(`Remote Config: ${err.message}`),
+      complete: () => {},
+    });
+  } catch (err) {
+    $('s-rc').textContent = 'no disponible';
+    log(`Remote Config: ${err.message}`);
+  }
+}

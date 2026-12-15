@@ -1,0 +1,39 @@
+{
+  "name": "poc-imagenes-tarjetas",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "PoC Opción A: imágenes de tarjetas centralizadas en Firebase (Cloud Storage + Firestore + Remote Config)",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "setup:real": "node backend/scripts/setup-real.js",
+    "deploy:rules": "firebase deploy --only firestore:rules",
+    "start": "node --env-file=.env backend/src/server.js",
+    "dev": "node --env-file=.env --watch backend/src/server.js",
+    "seed": "node --env-file=.env backend/scripts/seed.js",
+    "publish": "node --env-file=.env backend/scripts/publish.js",
+    "check:rules": "node --env-file=.env backend/scripts/check-rules.js",
+    "test:e2e": "node --env-file=.env backend/scripts/e2e.js",
+    "emulators": "firebase emulators:start --project demo-tarjetas",
+    "start:emu": "node --env-file=.env.emulators --watch backend/src/server.js",
+    "poc:emu": "firebase emulators:exec --project demo-tarjetas \"node --env-file=.env.emulators backend/scripts/seed.js && node --env-file=.env.emulators backend/scripts/check-rules.js && node --env-file=.env.emulators backend/scripts/e2e.js\"",
+    "setup:azure": "bash backend/scripts/setup-azure.sh",
+    "setup:entra": "node backend/scripts/setup-entra.js"
+  },
+  "dependencies": {
+    "@azure/identity": "^4.14.1",
+    "@azure/msal-browser": "^5.31.2",
+    "@azure/storage-blob": "^12.34.0",
+    "express": "^5.1.0",
+    "firebase-admin": "^14.6.0",
+    "jose": "^6.0.0",
+    "multer": "^2.0.0",
+    "sharp": "^0.34.0"
+  },
+  "devDependencies": {
+    "firebase": "^13.5.1",
+    "firebase-tools": "^15.40.0"
+  }
+}

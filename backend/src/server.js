@@ -1,0 +1,110 @@
+import express from 'express';
+import multer from 'multer';
+import { fileURLToPath } from 'node:url';
+import { config } from './config.js';
+import { HttpError } from './errors.js';
+import { requirePublisher } from './auth.js';
+import { imageStore } from './imageStore.js';
+import { publishImage, updateProduct, listProducts, listAudit } from './catalog.js';
+
+const app = express();
+app.disable('x-powered-by');
+app.use(express.json({ limit: '32kb' }));
+
+// +1 byte sobre el máximo: así multer corta antes y la validación responde 413 con detalle
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: config.image.maxBytes + 1, files: 1, fields: 10 },
+});
+
+const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res)).catch(next);
+const actorOf = (req) => ({ id: req.user.id, name: req.user.name, source: req.user.source });
+
+app.get('/healthz', (_req, res) => res.json({ ok: true, authMode: config.authMode }));
+
+const api = express.Router();
+api.use(requirePublisher());
+
+// Listado para el portal (galería de PowerApps)
+api.get('/cards', wrap(async (_req, res) => res.json({ items: await listProducts() })));
+
+// Publicar foto (crea el producto si no existe). multipart/form-data: image, name?, channels?
+api.post('/cards/:productId/image', upload.single('image'), wrap(async (req, res) => {
+  if (!req.file) throw new HttpError(400, 'missing_image', 'Falta el archivo en el campo "image"');
+  const result = await publishImage({
+    productId: req.params.productId,
+    buffer: req.file.buffer,
+    name: req.body.name,
+    channels: req.body.channels,
+    actor: actorOf(req),
+  });
+  res.status(result.unchanged ? 200 : 201).json(result);
+}));
+
+// Cambiar nombre o canales
+api.patch('/cards/:productId', wrap(async (req, res) => {
+  const { name, channels } = req.body ?? {};
+  res.json(await updateProduct({ productId: req.params.productId, name, channels, actor: actorOf(req) }));
+}));
+
+// Retirar / reactivar: cambio de estado, nunca borrado de archivos
+api.post('/cards/:productId/retire', wrap(async (req, res) => {
+  res.json(await updateProduct({ productId: req.params.productId, status: 'retired', actor: actorOf(req) }));
+}));
+api.post('/cards/:productId/reactivate', wrap(async (req, res) => {
+  res.json(await updateProduct({ productId: req.params.productId, status: 'active', actor: actorOf(req) }));
+}));
+
+// Trazabilidad: quién publicó qué y cuándo
+api.get('/audit', wrap(async (req, res) => {
+  res.json({ items: await listAudit({ productId: req.query.productId, limit: req.query.limit }) });
+}));
+
+app.use('/api', api);
+
+// Config del SDK web generada desde .env (una sola fuente de verdad)
+app.get('/firebase-config.js', (_req, res) => {
+  res.type('application/javascript').set('cache-control', 'no-store').send(
+    `export const firebaseConfig = ${JSON.stringify(config.web)};\n` +
+    `export const useEmulators = ${JSON.stringify(Boolean(process.env.FIRESTORE_EMULATOR_HOST))};\n` +
+    `export const emulators = { firestore: ['127.0.0.1', 8080] };\n` +
+    `export const appCheckSiteKey = ${JSON.stringify(process.env.APP_CHECK_SITE_KEY ?? '')};\n` +
+    `export const authMode = ${JSON.stringify(config.authMode)};\n` +
+    // Datos públicos para MSAL (no son secretos)
+    `export const entra = ${JSON.stringify({
+      clientId: config.entra.clientId,
+      tenantId: config.entra.tenantId,
+      scope: config.entra.clientId ? `api://${config.entra.clientId}/access_as_user` : '',
+      publishRole: config.entra.publishRole,
+    })};\n`,
+  );
+});
+
+// MSAL (inicio de sesión con Entra ID en el portal), servido desde node_modules
+const msalLib = fileURLToPath(new URL('../../node_modules/@azure/msal-browser/lib/', import.meta.url));
+app.get('/vendor/msal-browser.min.js', (_req, res) => res.sendFile(`${msalLib}msal-browser.min.js`));
+app.get('/vendor/msal-redirect-bridge.min.js', (_req, res) => res.sendFile(`${msalLib}redirect-bridge/msal-redirect-bridge.min.js`));
+
+// Cliente web de la PoC (Canales Digitales) y portal de publicación (simula PowerApps)
+app.use(express.static(fileURLToPath(new URL('../../web', import.meta.url))));
+
+app.use((err, _req, res, _next) => {
+  if (err instanceof multer.MulterError) {
+    if (err.code === 'LIMIT_FILE_SIZE') {
+      const kb = Math.round(config.image.maxBytes / 1024);
+      return res.status(413).json({ error: { code: 'image_too_large', message: `La imagen supera el máximo de ${kb} KB. Exporta en WebP o JPEG, u optimízala.` } });
+    }
+    return res.status(400).json({ error: { code: err.code.toLowerCase(), message: err.message } });
+  }
+  if (err instanceof HttpError) {
+    return res.status(err.status).json({ error: { code: err.code, message: err.message } });
+  }
+  console.error(err);
+  res.status(500).json({ error: { code: 'internal', message: 'Error interno' } });
+});
+
+app.listen(config.port, () => {
+  console.log(`Backend Canales en http://localhost:${config.port}  (auth=${config.authMode}, proyecto=${config.projectId})`);
+  console.log(`→ catálogo: Firestore ${process.env.FIRESTORE_EMULATOR_HOST ? '(emulador)' : `proyecto ${config.projectId}`} · imágenes: ${imageStore.provider} ${imageStore.location}`);
+  console.log(`   App web:  http://localhost:${config.port}/\n   Portal:   http://localhost:${config.port}/admin.html`);
+});

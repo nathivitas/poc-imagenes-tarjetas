@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PoC · Portal de publicación</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="admin.css">
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Portal de publicación de tarjetas</h1>
+      <p class="sub">Simula el portal PowerApps: llama al Backend Canales, que valida y publica en Firebase.</p>
+    </div>
+    <div class="controls identity">
+      <!-- Modo dev: identidad simulada -->
+      <label class="dev-only">Usuario <input id="user" value="ana.funcional@banco.test" size="24"></label>
+      <label class="dev-only">Rol
+        <select id="role">
+          <option value="CardImages.Publish">CardImages.Publish</option>
+          <option value="Viewer">Viewer (sin permiso)</option>
+        </select>
+      </label>
+      <!-- Modo entra: inicio de sesión real con Entra ID -->
+      <span class="entra-only" id="who">sin sesión</span>
+      <button class="entra-only" id="signin" type="button">Iniciar sesión con Microsoft</button>
+      <button class="entra-only secondary" id="signout" type="button" hidden>Cerrar sesión</button>
+      <a class="pill" href="/" target="_blank">abrir app web ↗</a>
+    </div>
+  </header>
+
+  <main class="admin">
+    <section class="panel">
+      <h2>Publicar foto</h2>
+      <form id="form">
+        <label>Producto (id)
+          <input name="productId" list="ids" required pattern="[a-z0-9][a-z0-9-]{0,62}[a-z0-9]?" placeholder="tarjeta-oro">
+          <datalist id="ids"></datalist>
+        </label>
+        <label>Nombre <input name="name" placeholder="Tarjeta Oro (obligatorio si es nuevo)"></label>
+        <fieldset><legend>Canales</legend>
+          <label class="inline"><input type="checkbox" name="channels" value="persona" checked> Persona</label>
+          <label class="inline"><input type="checkbox" name="channels" value="empresas"> Empresas</label>
+        </fieldset>
+        <label>Imagen (PNG, JPEG o WebP · proporción tarjeta 1,586)
+          <input type="file" name="image" accept="image/png,image/jpeg,image/webp">
+        </label>
+        <div class="row">
+          <button type="button" id="gen" class="secondary">Generar diseño de prueba</button>
+          <img id="preview" alt="">
+        </div>
+        <button type="submit">Publicar</button>
+      </form>
+      <pre id="result" class="result" hidden></pre>
+    </section>
+
+    <section class="panel wide">
+      <h2>Catálogo <button id="reload" class="link">actualizar</button></h2>
+      <table id="table"><thead><tr>
+        <th></th><th>Producto</th><th>Canales</th><th>Versión</th><th>Estado</th><th>Publicado</th><th></th>
+      </tr></thead><tbody></tbody></table>
+
+      <h2>Auditoría</h2>
+      <table id="audit"><thead><tr><th>Cuándo</th><th>Acción</th><th>Producto</th><th>Quién</th><th>Detalle</th></tr></thead><tbody></tbody></table>
+    </section>
+  </main>
+
+  <script type="module" src="admin.js"></script>
+</body>
+</html>
