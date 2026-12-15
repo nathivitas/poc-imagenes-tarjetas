@@ -6,7 +6,13 @@ Los dos almacenes son **privados**: el enlace directo a una imagen no funciona. 
 
 La app y las imágenes son **independientes**: las fotos no viajan dentro de la app, así que cambiar una tarjeta no requiere publicar la app. Y **no hay polling**: la app espera el aviso de Firestore.
 
-La arquitectura, el stack, los escenarios con sus diagramas, los costos y la hoja de ruta (incluido el escenario ideal con Front Door Premium y por qué se descarta por ahora) están en el informe [docs/resultados-poc.html](docs/resultados-poc.html), también en PDF en [docs/](docs/).
+**Decisión de arquitectura:** se adopta el escenario de esta PoC, **H1**: imágenes en Azure Blob Storage privado con URL firmadas y App Check, catálogo y aviso en vivo en Firestore, backend en Azure Container Apps. A1 (todo Firebase) queda como variante con el mismo código (`IMAGE_STORE=firebase`). El destino corporativo es **H3** (Front Door Premium con WAF y Private Link), pospuesto por costo.
+
+El informe [docs/resultados-poc.html](docs/resultados-poc.html) (también en PDF en [docs/](docs/)) trae:
+- el registro de la decisión, con sus consecuencias y los disparadores para revisarla;
+- los **18 escenarios** evaluados, con diagrama, pros, contras, costo y cuándo elegir cada uno;
+- las opciones de cada dimensión (almacén, protección, aviso, catálogo, hosting), una matriz de evaluación y por qué se descarta cada alternativa;
+- la arquitectura, el stack, los flujos, los costos y la hoja de ruta, incluido el escenario ideal con Front Door Premium y por qué se pospone.
 
 ```
 Portal (admin.html) ──token Entra ID──▶ Backend Canales (Node/Express, Azure Container Apps)
@@ -422,5 +428,5 @@ La app obtiene un token antes de leer Firestore y muestra el estado en el panel:
 | 6 | Escribir desde un cliente | `check:rules` |
 | 7 | Solicitud sin App Check | `check:rules` y `test:e2e` usan el SDK desde Node, sin App Check: aparecen como **no verificadas** en las métricas. La app web aparece como verificada |
 | 8 | La web refleja el cambio | La demo: app web y app Flutter |
-| 9 | Rama B (Front Door) | Pendiente por costo: solo cambia `IMAGE_PUBLIC_BASE_URL` (ver *Escenario ideal* en el informe) |
+| 9 | Imágenes en Azure | Despliegue `poc-tarjetas-azure` (H1, escenario adoptado). Front Door (H3) pospuesto por costo: solo cambia `IMAGE_PUBLIC_BASE_URL` (ver *Escenario ideal* en el informe) |
 | 10 | Imágenes privadas | `check:rules` (lectura sin firma rechazada) y `test:e2e` (enlace directo rechazado, sin App Check → 401, la URL firmada descarga) |
