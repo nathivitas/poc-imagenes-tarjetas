@@ -274,8 +274,33 @@ if (useEmulators && RC_MODE) {
   // Los emuladores no tienen Remote Config: se carga la versión vigente una vez (sin aviso en vivo)
   await loadCatalogFile('latest', 'emulador, sin Remote Config');
 }
+// El SDK de Remote Config guarda en el navegador una espera de reconexión del aviso en vivo que crece con
+// cada corte (1, 2, 4, 8… minutos) y sobrevive a las recargas: tras ocultar la ventana o abrir sin
+// conexión, el aviso en vivo puede tardar minutos en volver, sin ningún error visible. En modo
+// remoteconfig se borra esa espera al abrir y al volver la conexión o la ventana, para que la prueba
+// muestre Remote Config en su mejor caso (el comportamiento por defecto del SDK es el otro).
+async function clearRealtimeBackoff() {
+  if (!(await indexedDB.databases?.())?.some((d) => d.name === 'firebase_remote_config')) return null;
+  const db = await new Promise((ok, ko) => { const r = indexedDB.open('firebase_remote_config'); r.onsuccess = () => ok(r.result); r.onerror = () => ko(r.error); });
+  try {
+    if (!db.objectStoreNames.contains('app_namespace_store')) return null;
+    const store = db.transaction('app_namespace_store', 'readwrite').objectStore('app_namespace_store');
+    const rows = await new Promise((ok) => { const r = store.getAll(); r.onsuccess = () => ok(r.result ?? []); r.onerror = () => ok([]); });
+    const backoff = rows.filter((row) => String(row.compositeKey).endsWith(',realtime_backoff_metadata'));
+    for (const row of backoff) store.delete(row.compositeKey);
+    const v = backoff[0]?.value;
+    return v ? { failed: v.numFailedStreams ?? 0, waitMs: Math.max(0, new Date(v.backoffEndTimeMillis).getTime() - Date.now()) } : null;
+  } finally {
+    db.close();
+  }
+}
+const reportBackoff = (b, when) => {
+  if (b && (b.failed || b.waitMs)) log(`Remote Config: espera de reconexión del SDK borrada ${when} (${b.failed} cortes, faltaban ${Math.round(b.waitMs / 1000)} s)`);
+};
+
 if (!useEmulators) {
   try {
+    if (RC_MODE) reportBackoff(await clearRealtimeBackoff().catch(() => null), 'al abrir');
     const { getRemoteConfig, fetchAndActivate, getValue, onConfigUpdate, activate } =
       await import('https://www.gstatic.com/firebasejs/13.5.1/firebase-remote-config.js');
     const rc = getRemoteConfig(app);
@@ -300,7 +325,11 @@ if (!useEmulators) {
     if (RC_MODE && fetched) await loadCatalogFile(current(), 'al abrir');
     else if (RC_MODE && navigator.onLine) await loadCatalogFile('latest', 'al abrir, sin Remote Config');
     let signalAt = 0;
-    onConfigUpdate(rc, {
+    let unsubscribe = () => {};
+    // La señal se usa solo como «algo cambió»: si el valor que trae Remote Config todavía no es el
+    // nuevo (la plantilla tarda en propagarse), se pide la versión vigente al backend, que la lee de
+    // Firestore. Lo mismo ante un error del aviso en vivo.
+    const listen = () => { unsubscribe(); unsubscribe = onConfigUpdate(rc, {
       next: async (update) => {
         signalAt = performance.now();
         await activate(rc);
@@ -309,13 +338,24 @@ if (!useEmulators) {
         if (RC_MODE && update.getUpdatedKeys().has(remoteConfigParam)) {
           stats.events++;
           $('s-events').textContent = stats.events;
-          await loadCatalogFile(current(), 'aviso en tiempo real');
+          if (current() > loadedVersion) await loadCatalogFile(current(), 'aviso en tiempo real');
+          else await loadCatalogFile('latest', 'aviso en tiempo real, versión pedida al backend');
           $('s-latency').textContent = `${Math.round(performance.now() - signalAt)} ms (señal → catálogo)`;
         }
       },
-      error: (err) => log(`Remote Config: ${err.message}`),
+      error: async (err) => {
+        log(`Remote Config: ${err.message}`);
+        if (RC_MODE && navigator.onLine) await loadCatalogFile('latest', 'tras un error del aviso en vivo');
+      },
       complete: () => {},
-    });
+    }); };
+    listen();
+    // Borra la espera guardada por el SDK y vuelve a abrir el aviso en vivo enseguida
+    const reconnect = async (when) => {
+      if (!RC_MODE) return;
+      reportBackoff(await clearRealtimeBackoff().catch(() => null), when);
+      listen();
+    };
     if (RC_MODE) {
       // Remote Config no informa si hay conexión (Firestore sí): se usa el estado del navegador
       const connState = () => {
@@ -327,11 +367,13 @@ if (!useEmulators) {
       // Al volver la conexión se consulta enseguida. Si la app abrió sin conexión, el canal en tiempo
       // real de Remote Config queda en espera de reintentos (cada vez más espaciados, guardados por
       // el SDK) y tarda minutos en volver: mientras tanto se cubre al volver a primer plano.
-      window.addEventListener('online', () => { connState(); catchUp('al volver la conexión'); });
+      window.addEventListener('online', async () => { connState(); await reconnect('al volver la conexión'); catchUp('al volver la conexión'); });
       // El tiempo real de Remote Config puede pausarse con la pestaña o la app en segundo plano:
       // al volver, se consulta otra vez para no quedarse atrás.
       document.addEventListener('visibilitychange', async () => {
-        if (document.visibilityState === 'visible') await catchUp('al volver a primer plano');
+        if (document.visibilityState !== 'visible') return;
+        await reconnect('al volver a primer plano');
+        await catchUp('al volver a primer plano');
       });
     }
   } catch (err) {

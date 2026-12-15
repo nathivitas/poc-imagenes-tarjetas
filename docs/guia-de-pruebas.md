@@ -166,13 +166,35 @@ Lo que hay hoy es el **documento único de Firestore**. Comparado con Remote Con
 | Sin conexión | caché de Firestore incluida | solo el último catálogo, guardado por código propio |
 | Retirar una tarjeta con urgencia | instantáneo | segundos, y más si la app está en segundo plano |
 | De la confirmación en Firestore a la imagen nueva en pantalla | 0,13 s | 4,4 s |
-| Si la app abrió sin conexión y vuelve la red | avisa en **0,12 s** | el aviso en vivo **no volvió en 4 minutos** (el SDK espera cada vez más entre reintentos); solo se pone al día al reconectar, al volver a la pestaña o al reabrir |
+| Si la app abrió sin conexión y vuelve la red | avisa en **0,12 s** | con el SDK tal cual, el aviso en vivo **no volvió en 4 minutos** (el SDK espera cada vez más entre reintentos); la PoC lo compensa con código propio (ver abajo) |
+| Con todas las ventanas visibles, después de varias horas de uso | siempre al instante | con el SDK tal cual, una ventana **quedó atrasada 103 s** hasta recargar; la PoC lo compensa con código propio |
 
 Medido con el backend en la Mac contra Firebase real (15 dic 2026). La publicación de ~1,5 s es la del backend solo con Firestore; con Remote Config suma el archivo de catálogo y la plantilla de Remote Config. En Container Apps la PoC publica siempre las dos cosas, y el aviso de Remote Config midió 0,1–3,3 s ([sección 7](#7-resultados-medidos)).
 
 > **⚠️ Punto débil de Remote Config: abrir sin conexión.** Si la app abre sin conexión, Firebase deja el aviso en vivo de Remote Config esperando entre reintentos cada vez más largos (y guarda esa espera entre aperturas). Al volver la red, el aviso en vivo **tardó más de 4 minutos** en volver en nuestra prueba; volver a suscribirse no lo acelera (probado y descartado). La app se pone al día al reconectar, al volver a la pestaña o al reabrir, **pero entre medio un retiro urgente de una tarjeta puede no llegar**. Con Firestore el cambio llegó en **0,12 s**. Es una razón más para quedarse con el **documento único de Firestore**.
 
-**Conclusión:** Remote Config funciona, pero ahorra como mucho ~US$ 3 al mes a cambio de un aviso más lento, más código en la app y dos puntos débiles: en segundo plano y después de abrir sin conexión. El documento único de Firestore sigue siendo la elección.
+> **⚠️ Punto débil de Remote Config: el aviso en vivo se atrasa sin avisar.** Probando con las tres ventanas visibles (portal, documento único y Remote Config), se publicó Tarjeta Oro v34. La app con documento único la mostró al instante; la de Remote Config **se quedó en v33** y no cambió hasta recargar. Al recargar, el registro mostró `tarjeta-oro: imagen v33 → v34 · 103048 ms`: **103 segundos de atraso**.
+>
+> ![Las tres ventanas: el portal publicó v34, la app con documento único muestra v34 y la de Remote Config sigue en v33](img/remote-config/01-ventana-remote-config-atrasada.png)
+>
+> ![Registro de la app con Remote Config al recargar: imagen v33 → v34 · 103048 ms](img/remote-config/02-al-recargar-103-s.png)
+>
+> **Por qué pasa** (leído en el código del SDK web 13.5.1):
+> - Cada vez que se corta la conexión en vivo (pestaña oculta, ventana tapada, red que va y viene, equipo suspendido), el SDK cuenta un corte y **espera 1, 2, 4, 8… minutos** antes de reconectar.
+> - Esa espera **se guarda en el navegador** (IndexedDB `firebase_remote_config`, clave `…,realtime_backoff_metadata`) y **sobrevive a las recargas**. Después de una tarde de pruebas, una apertura nueva puede arrancar ya esperando.
+> - El SDK **no avisa** de estos cortes: solo los registra en modo depuración. La pastilla «en vivo» no se entera.
+> - Cuando sí llega la señal, el SDK descarga la plantilla nueva con 3 intentos; si la plantilla todavía no está disponible, no hay cambio y la app no se entera.
+>
+> **Qué hace ahora la PoC (código propio en `web/app.js`, no es lo que hace el SDK por defecto):**
+> 1. Al abrir, **borra la espera guardada** por el SDK y lo anota en el registro (`Remote Config: espera de reconexión del SDK borrada al abrir (N cortes, faltaban X s)`).
+> 2. Al volver la red o al volver la ventana a primer plano, borra la espera otra vez y **se vuelve a suscribir**.
+> 3. Ante cada señal, si Remote Config todavía trae la versión vieja, **pide al backend el catálogo vigente** (`/catalog?v=latest`). Ante un error del aviso en vivo, también.
+>
+> Probado plantando una espera de 10 minutos y 4 cortes: la app la borró al abrir y los 3 cambios siguientes llegaron en 1,4–2,4 s.
+>
+> **Esto hace que Remote Config se vea mejor en la PoC de lo que se comportaría en una app que use el SDK tal cual.** Tocar el almacenamiento interno del SDK es frágil: puede dejar de funcionar con cualquier versión nueva de Firebase, y en Flutter (iOS y Android) el SDK nativo tiene su propia lógica, que no se puede tocar así. Firestore no necesita nada de esto.
+
+**Conclusión:** Remote Config funciona, pero ahorra como mucho ~US$ 3 al mes a cambio de un aviso más lento, más código en la app y tres puntos débiles: en segundo plano, después de abrir sin conexión y atrasos silenciosos del aviso en vivo, que la PoC compensa con código propio frágil. El documento único de Firestore sigue siendo la elección.
 
 ---
 
@@ -292,6 +314,7 @@ Necesitas un navegador normal: los navegadores automatizados no obtienen el toke
 1. Deja abierta la app con Remote Config y cambia a otra pestaña durante un minuto.
 2. Publica otra imagen desde el portal.
 3. Vuelve a la pestaña: el registro muestra `catálogo vN descargado (al volver a primer plano)` si el aviso en tiempo real no había llegado.
+   Si el SDK había acumulado espera entre reconexiones, también aparece `Remote Config: espera de reconexión del SDK borrada al volver a primer plano`. Es código propio de la PoC, no del SDK.
 4. Con documento único, al volver, Firestore entrega el cambio sin código extra.
 
 ### Prueba 5 · App cerrada
@@ -383,6 +406,7 @@ En local (backend en la Mac, Firebase real) la descarga del catálogo tras la se
 - **App Check frena al navegador automatizado.** El navegador sin ventana no obtuvo token (`appCheck/initial-throttle`). Con documento único la lista de tarjetas se ve (Firestore es de lectura), pero **ninguna imagen carga** (`/images/url` → 401). Con Remote Config **ni siquiera el catálogo** carga (`/catalog` → 401): la señal llega (`Remote Config: cambió catalog_version → N`) pero la descarga se rechaza. Es la protección funcionando. En un navegador normal no pasa.
 - **Remote Config se pausa en pestañas en segundo plano.** Con varias pestañas abiertas, solo la visible recibió las señales; en las otras pasaron más de 2 minutos sin aviso. Al volver a la pestaña, la app consulta otra vez y se pone al día (`al volver a primer plano`). Con documento único no pasa: Firestore entrega el cambio al volver, sin código propio.
 - **La señal de Remote Config varía.** De 0,1 a 3,3 s en estas pruebas. El aviso de Firestore fue siempre inmediato.
+- **Remote Config se atrasó 103 s con todas las ventanas visibles** (prueba manual en Chrome, después de varias horas de pruebas). La causa es la espera entre reconexiones que el SDK guarda en el navegador. La PoC ahora la borra y consulta al backend ante cada señal ([detalle](#comparación-directa-con-lo-que-hay-hoy)).
 
 ## 8. Cambiar el modo por defecto
 
