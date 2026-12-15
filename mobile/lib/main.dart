@@ -9,6 +9,7 @@
 // (config.json se genera con `npm run mobile:config` desde la raíz del proyecto)
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' show min;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_app_check/firebase_app_check.dart';
@@ -59,12 +60,23 @@ Future<Uint8List> _loadImage(CatalogCard card) => _images.putIfAbsent(card.image
       final img = await http.get(Uri.parse(url));
       if (img.statusCode != 200) throw Exception('imagen: HTTP ${img.statusCode}');
       await writeCachedImage(card.imagePath, img.bodyBytes);
+      _pruneAfterDownload?.call(); // ya se puede borrar la versión anterior de este producto
       imageStats.value = (network: imageStats.value.network + 1, disk: imageStats.value.disk);
       return img.bodyBytes;
     }).catchError((Object e) {
       _images.remove(card.imagePath); // permite reintentar
       throw e;
     });
+
+/// Sube cada vez que el catálogo vuelve a llegar del servidor después de estar sin conexión:
+/// las imágenes que fallaron se reintentan en ese momento, sin esperar su temporizador.
+final connectionBack = ValueNotifier<int>(0);
+
+/// Para que las tarjetas escriban en el registro de eventos de la pantalla.
+void Function(String)? _logEvent;
+
+/// Para borrar versiones viejas cuando se descarga una vigente (la anterior se conserva hasta entonces).
+void Function()? _pruneAfterDownload;
 
 /// Estado de App Check que muestra la pantalla.
 final appCheckStatus = ValueNotifier<String>('—');
@@ -158,6 +170,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
   StreamSubscription<void>? _sub;
   String _channel = 'persona';
   bool _fromCache = true;
+  bool _everLoaded = false;
   bool _first = true;
   int _events = 0;
   String _lastLatency = '—';
@@ -165,6 +178,12 @@ class _CatalogScreenState extends State<CatalogScreen> {
   @override
   void initState() {
     super.initState();
+    _logEvent = (m) {
+      if (mounted) _addLog(m);
+    };
+    _pruneAfterDownload = () {
+      if (mounted && !_fromCache) _pruneImages();
+    };
     // El "push": una conexión abierta; Firestore envía cada cambio del catálogo.
     // CATALOG_MODE: document = UN documento con todo el catálogo (1 lectura por apertura y por cambio);
     // collection = la colección (1 lectura por producto). En los dos casos se arma el catálogo completo.
@@ -205,8 +224,14 @@ class _CatalogScreenState extends State<CatalogScreen> {
 
   void _onCatalog(Map<String, dynamic>? raw, bool fromCache) {
     final now = DateTime.now();
+    if (_fromCache && !fromCache && !_first) {
+      _addLog('conexión recuperada', setStateToo: false);
+      connectionBack.value++;
+    }
+    if (!_fromCache && fromCache) _addLog('sin conexión: se muestra lo guardado en el equipo', setStateToo: false);
     setState(() {
       _fromCache = fromCache;
+      _everLoaded |= raw != null;
       if (raw == null) return;
       final next = {
         for (final e in raw.entries) e.key: CatalogCard.fromMap(e.key, Map<String, dynamic>.from(e.value as Map)),
@@ -296,11 +321,14 @@ class _CatalogScreenState extends State<CatalogScreen> {
               onSelectionChanged: (s) => setState(() => _channel = s.first),
             ),
             const SizedBox(height: 16),
-            if (visible.isEmpty) const Text('No hay tarjetas activas para este canal.'),
+            if (visible.isEmpty)
+              Text(!_everLoaded && _fromCache
+                  ? 'Sin conexión: todavía no hay tarjetas guardadas en este equipo. Aparecen solas cuando vuelva la conexión.'
+                  : 'No hay tarjetas activas para este canal.'),
             Wrap(
               spacing: 16,
               runSpacing: 16,
-              children: [for (final c in visible) _CardTile(card: c, flash: _flash.contains(c.id))],
+              children: [for (final c in visible) _CardTile(key: ValueKey(c.id), card: c, flash: _flash.contains(c.id))],
             ),
           ],
         );
@@ -317,7 +345,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
 }
 
 class _CardTile extends StatelessWidget {
-  const _CardTile({required this.card, required this.flash});
+  const _CardTile({super.key, required this.card, required this.flash});
   final CatalogCard card;
   final bool flash;
 
@@ -335,20 +363,9 @@ class _CardTile extends StatelessWidget {
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         AspectRatio(
           aspectRatio: 1.586, // tarjeta ID-1
-          // La ruta cambia con cada versión: nunca se muestra una imagen vieja
-          // y una versión ya vista no se vuelve a descargar.
-          child: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 400),
-            child: FutureBuilder<Uint8List>(
-              key: ValueKey(card.imagePath),
-              future: _loadImage(card),
-              builder: (_, snap) => snap.hasData
-                  ? Image.memory(snap.data!, fit: BoxFit.cover, gaplessPlayback: true)
-                  : snap.hasError
-                      ? const Center(child: Icon(Icons.broken_image_outlined))
-                      : const ColoredBox(color: Color(0xFFE9ECEF)),
-            ),
-          ),
+          // La ruta cambia con cada versión: una versión ya vista no se vuelve a descargar.
+          // Si la nueva no se puede bajar, se ve la anterior, marcada, hasta que se pueda.
+          child: _CardImage(card: card),
         ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -359,6 +376,116 @@ class _CardTile extends StatelessWidget {
         ),
       ]),
     );
+  }
+}
+
+/// Imagen de una tarjeta. Si la versión nueva no se puede descargar (sin conexión o backend caído):
+/// - se sigue mostrando la última imagen buena del producto, marcada como «imagen anterior»;
+/// - se reintenta sola a los 5, 15, 30 y 60 s (y luego cada 60 s), y enseguida al volver la conexión.
+class _CardImage extends StatefulWidget {
+  const _CardImage({required this.card});
+  final CatalogCard card;
+
+  @override
+  State<_CardImage> createState() => _CardImageState();
+}
+
+class _CardImageState extends State<_CardImage> {
+  /// Última imagen que se pudo mostrar de cada producto (sobrevive a que la tarjeta salga y vuelva).
+  static final _lastGood = <String, Uint8List>{};
+  Uint8List? _bytes;
+  String? _bytesPath;
+  bool _failed = false;
+  int _tries = 0;
+  Timer? _retry;
+
+  @override
+  void initState() {
+    super.initState();
+    connectionBack.addListener(_onConnectionBack);
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(_CardImage old) {
+    super.didUpdateWidget(old);
+    if (old.card.imagePath != widget.card.imagePath) {
+      _tries = 0;
+      _load();
+    }
+  }
+
+  void _onConnectionBack() {
+    if (_failed) _load();
+  }
+
+  void _load() {
+    _retry?.cancel();
+    final card = widget.card;
+    _loadImage(card).then((bytes) {
+      if (!mounted || card.imagePath != widget.card.imagePath) return;
+      _lastGood[card.id] = bytes;
+      if (_failed) _logEvent?.call('${card.id} v${card.imageVersion}: imagen cargada al reintentar');
+      setState(() {
+        _bytes = bytes;
+        _bytesPath = card.imagePath;
+        _failed = false;
+        _tries = 0;
+      });
+    }, onError: (Object e) {
+      if (!mounted || card.imagePath != widget.card.imagePath) return;
+      final wait = const [5, 15, 30, 60][min(_tries, 3)];
+      _tries++;
+      _logEvent?.call('${card.id} v${card.imageVersion}: no se pudo cargar la imagen ($e) · reintento en $wait s');
+      setState(() => _failed = true);
+      // Recién abierta la app no hay imagen anterior en memoria: se busca una versión anterior en disco
+      if (_lastGood[card.id] == null) {
+        readPreviousCachedImage(card.imagePath).then((old) {
+          if (old == null || !mounted || _lastGood[card.id] != null) return;
+          setState(() => _lastGood[card.id] = old);
+        });
+      }
+      _retry = Timer(Duration(seconds: wait), _load);
+    });
+  }
+
+  @override
+  void dispose() {
+    _retry?.cancel();
+    connectionBack.removeListener(_onConnectionBack);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final current = _bytesPath == widget.card.imagePath ? _bytes : null;
+    final shown = current ?? _lastGood[widget.card.id];
+    final note = !_failed
+        ? null
+        : shown != null
+            ? 'imagen anterior · reintentando'
+            : 'imagen no disponible · reintentando';
+    return Stack(fit: StackFit.expand, children: [
+      if (shown != null)
+        Image.memory(shown, fit: BoxFit.cover, gaplessPlayback: true)
+      else
+        ColoredBox(
+          color: const Color(0xFFE9ECEF),
+          child: _failed ? const Center(child: Icon(Icons.cloud_off_outlined, color: Colors.black45)) : null,
+        ),
+      if (note != null)
+        Positioned(
+          left: 8,
+          bottom: 8,
+          child: DecoratedBox(
+            decoration: BoxDecoration(color: Colors.amber.shade100, borderRadius: BorderRadius.circular(6)),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              child: Text(note, style: const TextStyle(fontSize: 12, color: Colors.black87)),
+            ),
+          ),
+        ),
+    ]);
   }
 }
 

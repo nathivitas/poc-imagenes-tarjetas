@@ -21,6 +21,7 @@ En los tres casos: las imágenes viven aparte (privadas, versionadas, livianas),
 - [7. Resultados medidos](#7-resultados-medidos)
 - [8. Cambiar el modo por defecto](#8-cambiar-el-modo-por-defecto)
 - [9. Prueba de la app Flutter en Android (emulador)](#9-prueba-de-la-app-flutter-en-android-emulador)
+- [10. Pruebas de falla: sin internet y backend caído](#10-pruebas-de-falla-sin-internet-y-backend-caído)
 
 ---
 
@@ -653,4 +654,90 @@ Se compiló la misma app con `BACKEND_URL` del despliegue de Firebase en Contain
 4. **iOS:** lo mismo con App Attest; requiere Xcode completo y CocoaPods (no están en el equipo de pruebas).
 
 La caché en disco y la apertura sin conexión ya están implementadas y probadas; no dependen de estos pasos.
+
+---
+
+## 10. Pruebas de falla: sin internet y backend caído
+
+Las secciones anteriores prueban el camino feliz. Esta prueba qué pasa cuando algo se rompe, en la app web y en la app Flutter (emulador de Android), lado a lado. Lo que se busca: **la persona nunca ve una tarjeta en blanco ni un mensaje engañoso, y la app se recupera sola, sin recargar**.
+
+### 10.1 Preparar las pantallas
+
+**App web y portal:** en Chrome, el despliegue de Firebase (franja naranja):
+- App: <https://poc-tarjetas-firebase.wonderfulwave-86a38bcd.eastus2.azurecontainerapps.io/?modo=documento>
+- Portal: <https://poc-tarjetas-firebase.wonderfulwave-86a38bcd.eastus2.azurecontainerapps.io/admin.html>
+
+**Teléfono:** el emulador de Android **con ventana**, para usarlo con el mouse (preparación en la [sección 9.2](#92-preparar-el-equipo-una-sola-vez-macos)):
+
+```bash
+# 1. Backend local para el teléfono (otra terminal, desde la raíz del proyecto). Se usa uno local porque
+#    el desplegado exige App Check, y la app de Android todavía no lo tiene (sección 9.5).
+PORT=3100 IMAGE_APPCHECK=monitor npm start
+
+# 2. Emulador con ventana (sin -no-window)
+~/Library/Android/sdk/emulator/emulator -avd poc_pixel -no-snapshot-save -no-boot-anim &
+
+# 3. App en el emulador, apuntando a ese backend (la primera vez: npm run mobile:config -- --backend http://10.0.2.2:3100)
+cd mobile && flutter run -d emulator-5554 --dart-define-from-file=config.json
+```
+
+El teléfono y el despliegue de Firebase escuchan **el mismo catálogo** de Firestore: lo que publiques en ese portal aparece en la app web y en el teléfono. Las imágenes del teléfono pasan por el backend local.
+
+**Cómo romper cada cosa:**
+
+| Qué | App web | Teléfono (emulador) |
+|---|---|---|
+| Cortar internet | DevTools (F12) → **Network** → menú de velocidad → **Offline**. Solo afecta a esa pestaña | Deslizar desde arriba → **Modo avión**. O: `adb shell cmd connectivity airplane-mode enable` (y `disable`) |
+| Backend caído, internet bien | DevTools → **Network** → **⋮ → More tools → Network request blocking** → agregar `*/images/url*` y activarlo | Detener el backend local (Ctrl+C) y volver a iniciarlo |
+| Cerrar y reabrir | Recargar la pestaña | Deslizar la app fuera de las recientes y abrirla otra vez |
+
+> No apagues el Wi-Fi de la Mac para estas pruebas: corta todo a la vez (la app web, el teléfono y el portal), y no se puede publicar mientras tanto.
+
+### 10.2 Escenarios y qué debería pasar
+
+| # | Qué hacer | App web | Teléfono |
+|---|---|---|---|
+| A | **Se corta internet con la app abierta.** Publica una imagen en el portal (otra ventana, con conexión). Devuelve internet | La píldora pasa a **desde caché / sin conexión**; las tarjetas siguen visibles. Al volver: **en vivo** y la imagen nueva en segundos | Igual: **caché / sin conexión**; al volver, `conexión recuperada` y la imagen nueva |
+| B | **Backend caído.** Publica una imagen. Después levanta el backend | La tarjeta muestra la **versión anterior** con la marca amarilla **imagen anterior · reintentando**. Al volver el backend, la nueva aparece sola en el próximo reintento | Igual |
+| C | **Cerrar y reabrir con el backend caído** (después de B, sin levantarlo) | Al recargar, sigue la versión anterior, marcada | Al reabrir, sigue la versión anterior (leída del disco), marcada |
+| D | **Abrir sin internet** una app que ya se usó | Abre con el catálogo y las imágenes guardados (service worker) | Abre con el catálogo y las imágenes del disco |
+| E | **Primera apertura sin internet** (nada guardado: ventana privada nueva, o en el emulador *Ajustes → Apps → tarjetas_app → Almacenamiento → Borrar datos*) | Sin el service worker instalado, Chrome muestra su página de «sin conexión»: es lo esperado | Mensaje **Sin conexión: todavía no hay tarjetas guardadas en este equipo…**; al volver internet, todo aparece solo |
+
+**Reintentos:** la imagen que no se pudo bajar se reintenta a los 5, 15, 30 y 60 s, y después cada 60 s. Al volver internet se reintenta enseguida. Si lo que volvió es solo el backend (internet nunca se cortó), la imagen llega en el próximo reintento: hasta 60 s.
+
+**Registro de eventos:** cada falla y recuperación queda anotada, por ejemplo `no se pudo cargar tarjeta-oro v40: Failed to fetch · reintento en 5 s` y `tarjeta-oro v40: imagen cargada al reintentar`.
+
+### 10.3 Problemas encontrados y corregidos (15 dic 2026)
+
+| Problema | Dónde | Antes | Ahora |
+|---|---|---|---|
+| Backend caído al llegar una versión nueva | Flutter | Ícono de imagen rota en lugar de la tarjeta; solo se reintentaba si la pantalla se redibujaba por otro motivo | Versión anterior, marcada, y reintentos automáticos |
+| Lo mismo | Web | Seguía la imagen anterior pero con el número de la versión nueva, sin aviso; solo se reintentaba con el próximo cambio del catálogo | Versión anterior marcada y reintentos automáticos |
+| Al reabrir con el backend caído | Web y Flutter | La caché ya había borrado la versión anterior (el catálogo decía que había una nueva): la tarjeta quedaba sin imagen | La versión anterior se conserva hasta que la nueva esté guardada, y se muestra al reabrir |
+| Primera apertura sin internet | Flutter | «No hay tarjetas activas para este canal», como si el catálogo estuviera vacío | «Sin conexión: todavía no hay tarjetas guardadas en este equipo…» |
+| Sin internet en modo documento | Web | Remote Config llenaba el registro con un error largo y repetido | Sin conexión no se anota; al volver se reconecta |
+
+Las pruebas de la caché en disco de Flutter suman un caso: conserva la versión anterior mientras la nueva no está en disco, la entrega al reabrir y la borra cuando llega la nueva (`flutter test`: 6 de 6).
+
+### 10.4 Resultados
+
+Medido con la app web en un navegador sin ventana y la app Flutter en el emulador, publicando desde el despliegue de Firebase.
+
+| Escenario | App web | Teléfono |
+|---|---|---|
+| A. Sin internet y vuelve | Píldora **desde caché / sin conexión**; al volver, la imagen publicada mientras tanto llegó en ~5 s | Al volver, la imagen nueva se descargó sola |
+| B. Backend caído y vuelve | Versión anterior marcada; la nueva cargó 12 s después de volver el backend (siguiente reintento) | Versión anterior marcada; la nueva cargó sola al volver el backend |
+| C. Reabrir con el backend caído | Versión anterior marcada (de la caché) | Versión anterior marcada (del disco) |
+| D. Abrir sin internet | Abre con todo lo guardado | Abre con todo lo guardado (sección 9.4) |
+| E. Primera apertura sin internet | Página de Chrome sin conexión: es el comportamiento normal del navegador sin service worker instalado (no se midió) | Mensaje de sin conexión; al volver internet cargaron las 3 tarjetas |
+| Después de recuperarse | En la caché queda solo la versión vigente | En el disco queda solo la versión vigente |
+
+| | |
+|---|---|
+| ![App web con el backend caído: Tarjeta Oro muestra la versión anterior con la marca «imagen anterior · reintentando»](img/fallas/web-backend-caido.png) | ![Teléfono con el backend caído: versión anterior marcada](img/fallas/android-b1-backend-caido.png) |
+| App web, backend caído (B) | Teléfono, backend caído (B) |
+| ![Teléfono: al volver el backend, la imagen nueva sin marca](img/fallas/android-b2-backend-vuelve.png) | ![Teléfono reabierto con el backend caído: versión anterior del disco, marcada](img/fallas/android-d1-reabrir-backend-caido.png) |
+| Teléfono, el backend vuelve (B) | Teléfono, reabierto con el backend caído (C) |
+| ![Teléfono, primera apertura sin internet: mensaje de sin conexión](img/fallas/android-c1-primera-sin-red.png) | ![Teléfono, al volver internet: aparecen las tarjetas](img/fallas/android-c2-vuelve-red.png) |
+| Teléfono, primera apertura sin internet (E) | Teléfono, vuelve internet (E) |
 

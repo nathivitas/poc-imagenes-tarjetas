@@ -53,6 +53,21 @@ void main() {
     expect(File('${dir.path}/resto.tmp').existsSync(), isFalse);
   });
 
+  test('conserva la versión anterior mientras la nueva no está en disco', () async {
+    await writeCachedImage(v1, bytes);
+    await writeCachedImage(other, bytes);
+    // El catálogo ya dice v2, pero v2 no se pudo descargar (backend caído)
+    expect(await pruneCachedImages({v2, other}), 0);
+    expect(await readCachedImage(v1), isNotNull);
+    // Al reabrir la app sin poder bajar v2, se muestra v1 desde disco
+    expect(await readPreviousCachedImage(v2), bytes);
+    expect(await readPreviousCachedImage(other), isNull);
+    // Cuando v2 llega, la anterior se borra
+    await writeCachedImage(v2, bytes);
+    expect(await pruneCachedImages({v2, other}), 1);
+    expect(await readCachedImage(v1), isNull);
+  });
+
   test('rechaza rutas que saldrían de la carpeta', () async {
     expect(fileNameFor('../../etc/passwd'), isNull);
     expect(fileNameFor('cards/../x.png'), isNull);

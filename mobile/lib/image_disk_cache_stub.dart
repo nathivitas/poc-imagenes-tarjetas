@@ -8,3 +8,5 @@ Future<Uint8List?> readCachedImage(String imagePath) async => null;
 Future<void> writeCachedImage(String imagePath, Uint8List bytes) async {}
 
 Future<int> pruneCachedImages(Set<String> keep) async => 0;
+
+Future<Uint8List?> readPreviousCachedImage(String imagePath) async => null;

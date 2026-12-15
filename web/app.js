@@ -90,7 +90,7 @@ function render(changedIds = new Set()) {
       el.className = 'card';
       el.dataset.id = p.productId;
       // La imagen se muestra como blob: "Copiar dirección de imagen" no revela la URL del almacén
-      el.innerHTML = '<img alt="" draggable="false"><div class="meta"><span class="name"></span><span class="ver"></span></div>';
+      el.innerHTML = '<div class="pic"><img alt="" draggable="false"><span class="note"></span></div><div class="meta"><span class="name"></span><span class="ver"></span></div>';
       el.querySelector('img').addEventListener('contextmenu', (e) => e.preventDefault());
       grid.append(el);
     }
@@ -137,6 +137,7 @@ async function imageBlob(p) {
   if (!img.ok) throw new Error(`imagen HTTP ${img.status}`);
   const blob = await img.blob();
   await cache?.put(key, new Response(blob, { headers: { 'content-type': blob.type } }));
+  if (catalogFromServer) pruneImageCache(); // ya se puede borrar la versión anterior de este producto
   stats.downloads++;
   $('s-downloads').textContent = stats.downloads;
   return blob;
@@ -145,32 +146,81 @@ async function imageBlob(p) {
 // Borra de la caché las versiones que ya no están en el catálogo (solo con un catálogo recién
 // llegado del servidor: uno viejo de la caché podría no conocer la versión nueva y borrarla).
 let pruneTimer = null;
+let catalogFromServer = false; // con un catálogo de la caché no se borra nada: podría estar atrasado
 function pruneImageCache() {
   clearTimeout(pruneTimer);
   pruneTimer = setTimeout(async () => {
     const cache = await imageCache;
     if (!cache) return;
     const keep = new Set([...products.values()].filter((p) => p.imagePath).map((p) => `/__card-images/${p.imagePath}`));
+    const keys = await cache.keys();
+    const present = new Set(keys.map((req) => new URL(req.url).pathname));
+    // Si la versión vigente de un producto todavía no está guardada (backend caído), se conservan
+    // sus versiones anteriores: son lo que se muestra mientras tanto, también al recargar.
+    const waiting = [...keep].filter((k) => !present.has(k)).map((k) => k.slice(0, k.lastIndexOf('/') + 1));
     let removed = 0;
-    for (const req of await cache.keys()) {
-      if (!keep.has(new URL(req.url).pathname) && await cache.delete(req)) removed++;
+    for (const req of keys) {
+      const path = new URL(req.url).pathname;
+      if (keep.has(path) || waiting.some((w) => path.startsWith(w))) continue;
+      if (await cache.delete(req)) removed++;
     }
     if (removed) log(`caché de imágenes: ${removed} ${removed === 1 ? 'versión vieja borrada' : 'versiones viejas borradas'} · quedan ${keep.size}`);
   }, 2000);
 }
 
+// Si la versión nueva no se puede descargar (sin conexión o backend caído), la tarjeta sigue
+// mostrando la imagen anterior, marcada, y se reintenta sola a los 5, 15, 30 y 60 s (luego cada 60 s)
+// y enseguida al volver la conexión.
+const RETRY_S = [5, 15, 30, 60];
 async function showImage(img, p) {
+  const card = img.closest('.card');
+  clearTimeout(img._retry);
   try {
     const blob = await imageBlob(p);
     if (img.dataset.v !== String(p.imageVersion)) return; // llegó una versión más nueva
     const previous = img.src;
     img.src = URL.createObjectURL(blob);
     if (previous.startsWith('blob:')) URL.revokeObjectURL(previous);
+    if (card?.classList.contains('stale')) log(`${p.productId} v${p.imageVersion}: imagen cargada al reintentar`);
+    card?.classList.remove('stale');
+    delete img.dataset.tries;
   } catch (err) {
-    delete img.dataset.v; // se reintenta con el próximo cambio
-    log(`no se pudo cargar ${p.productId} v${p.imageVersion}: ${err.message}`);
+    if (img.dataset.v !== String(p.imageVersion) || !img.isConnected) return;
+    const tries = Number(img.dataset.tries ?? 0);
+    const wait = RETRY_S[Math.min(tries, RETRY_S.length - 1)];
+    img.dataset.tries = String(tries + 1);
+    card?.classList.add('stale');
+    const note = card?.querySelector('.note');
+    if (!img.src) { // recién abierta: se busca una versión anterior guardada del mismo producto
+      const old = await previousCachedBlob(p).catch(() => null);
+      if (old && !img.src && img.dataset.v === String(p.imageVersion)) img.src = URL.createObjectURL(old);
+    }
+    if (note) note.textContent = img.src ? 'imagen anterior · reintentando' : 'imagen no disponible · reintentando';
+    log(`no se pudo cargar ${p.productId} v${p.imageVersion}: ${err.message} · reintento en ${wait} s`);
+    img._retry = setTimeout(() => {
+      const now = products.get(p.productId);
+      if (img.isConnected && now && img.dataset.v === String(now.imageVersion)) showImage(img, now);
+    }, wait * 1000);
   }
 }
+async function previousCachedBlob(p) {
+  const cache = await imageCache;
+  if (!cache || !p.imagePath) return null;
+  const current = `/__card-images/${p.imagePath}`;
+  const prefix = current.slice(0, current.lastIndexOf('/') + 1);
+  const version = (path) => Number(path.slice(prefix.length).match(/^v(\d+)/)?.[1] ?? 0);
+  const older = (await cache.keys()).map((req) => new URL(req.url).pathname)
+    .filter((path) => path !== current && path.startsWith(prefix)).sort((a, b) => version(b) - version(a));
+  return older.length ? (await cache.match(older[0])).blob() : null;
+}
+function retryStaleImages() {
+  for (const card of document.querySelectorAll('.card.stale')) {
+    const img = card.querySelector('img');
+    const p = products.get(card.dataset.id);
+    if (p && img.dataset.v === String(p.imageVersion)) showImage(img, p);
+  }
+}
+window.addEventListener('online', () => setTimeout(retryStaleImages, 1000));
 
 // ---------- listener del catálogo (el "push") ----------
 // CATALOG_MODE del backend decide qué se escucha:
@@ -185,7 +235,10 @@ function onCatalog(next, metadata) {
   const conn = $('conn');
   conn.textContent = metadata.fromCache ? 'desde caché / sin conexión' : catalogMode === 'remoteconfig' ? 'en vivo (Remote Config)' : 'en vivo';
   conn.className = `pill ${metadata.fromCache ? 'cache' : 'live'}`;
-  if (!next) return; // caché vacía en la primera apertura: se espera al servidor
+  if (!next) { // caché vacía en la primera apertura: se espera al servidor
+    if (!products.size && metadata.fromCache && !navigator.onLine) $('grid').innerHTML = '<p class="empty">Sin conexión: todavía no hay tarjetas guardadas en este equipo. Aparecen solas cuando vuelva la conexión.</p>';
+    return;
+  }
 
   const now = Date.now();
   const changed = new Set();
@@ -208,6 +261,7 @@ function onCatalog(next, metadata) {
     else if (prev.imageVersion !== p.imageVersion) what = `imagen v${prev.imageVersion} → v${p.imageVersion}`;
     log(`${id}: ${what}${lag !== null ? ` · ${lag} ms` : ''}`);
   }
+  catalogFromServer = !metadata.fromCache;
   if (!metadata.fromCache) pruneImageCache();
   if (!changed.size && !first) return;
   if (first) {
@@ -358,7 +412,8 @@ if (!useEmulators) {
         }
       },
       error: async (err) => {
-        log(`Remote Config: ${err.message}`);
+        if (!navigator.onLine) return; // sin conexión es lo esperado; al volver la red se reconecta
+        log(err.message.startsWith('Remote Config') ? err.message : `Remote Config: ${err.message}`);
         if (RC_MODE && navigator.onLine) await loadCatalogFile('latest', 'tras un error del aviso en vivo');
       },
       complete: () => {},
