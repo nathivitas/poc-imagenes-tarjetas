@@ -289,6 +289,32 @@
   td.c, th.c { text-align: center; }
   .sc h3 .tag { white-space: nowrap; }
   .matrix td, .matrix th { padding-top: 3pt; padding-bottom: 3pt; }
+
+  .sc svg { margin: 2pt 0 4pt; }
+  .meta .tag b { color: var(--ink); }
+  .stack td:first-child { font-weight: 600; white-space: nowrap; }
+  .cost-tag { float: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .callout.az { border-color: #0078d4; background: #e8f1fc; }
+  .callout.goog { border-color: #e8710a; background: #fdeee6; }
+  .kpi .v { font-weight: 600; font-size: 16pt; line-height: 1.1; }
+  h3 { font-weight: 600; font-size: 11pt; line-height: 1.3; }
+  .callout.ok-box { border-color: var(--good); background: #e9f5ec; }
+  td.c, th.c { text-align: center; }
+  .sc h3 .tag { white-space: nowrap; }
+  .matrix td, .matrix th { padding-top: 3pt; padding-bottom: 3pt; }
+
+  .sc svg { margin: 2pt 0 4pt; }
+  .meta .tag b { color: var(--ink); }
+  .stack td:first-child { font-weight: 600; white-space: nowrap; }
+  .cost-tag { float: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .callout.az { border-color: #0078d4; background: #e8f1fc; }
+  .callout.goog { border-color: #e8710a; background: #fdeee6; }
+  .kpi .v { font-weight: 600; font-size: 16pt; line-height: 1.1; }
+  h3 { font-weight: 600; font-size: 11pt; line-height: 1.3; }
+  .callout.ok-box { border-color: var(--good); background: #e9f5ec; }
+  td.c, th.c { text-align: center; }
+  .sc h3 .tag { white-space: nowrap; }
+  .matrix td, .matrix th { padding-top: 3pt; padding-bottom: 3pt; }
 </style>
 </head>
 <body>
@@ -825,6 +851,7 @@
 <table>
   <tr><th style="width:30%">Control</th><th style="width:14%">Estado</th><th>Detalle</th></tr>
   <tr><td>Identidad del publicador</td><td class="ok">Hecho</td><td>Entra ID con app role <code>CardImages.Publish</code>; solo usuarios asignados.</td></tr>
+  <tr><td>Identidad simulada (pruebas locales)</td><td class="ok">Hecho</td><td>Solo con los emuladores. Los despliegues la rechazan, igual que un token falso sin firma: 401 en los dos (probado). La imagen del contenedor no permite el modo simulado.</td></tr>
   <tr><td>Escritura solo desde el backend</td><td class="ok">Hecho</td><td>Reglas de Firestore y Storage; Azure sin claves compartidas.</td></tr>
   <tr><td>Almacenamiento privado</td><td class="ok">Hecho</td><td>URL firmadas de 10 minutos, solo con App Check y límite por IP.</td></tr>
   <tr><td>Trazabilidad</td><td class="ok">Hecho</td><td>Auditoría inaccesible para las apps.</td></tr>
@@ -906,10 +933,23 @@
 </table>
 <p class="caption">El backend escribe siempre todo, así que su tiempo es el mismo en los dos modos. Con documento único el aviso llega antes de que el portal reciba la respuesta, porque el backend todavía publica el archivo y la señal.</p>
 
+<h3>Probar en local: tres niveles, para quien clona el repositorio</h3>
+<p>El repositorio es público y el código no contiene datos de ninguna cuenta: los scripts de configuración crean todo en las cuentas con las que se inició sesión. Así, otra persona puede probar la PoC en su equipo sin acceso a las cuentas de la PoC.</p>
+<table class="small">
+  <tr><th style="width:18%">Nivel</th><th style="width:27%">Comandos</th><th style="width:17%">Necesita</th><th>Qué se prueba</th><th style="width:20%">Qué no</th></tr>
+  <tr><td><b>1. Sin cuentas</b></td><td><code>npm ci</code><br><code>npm run local</code></td><td>Node.js 22.9+, Git y Java 21+</td><td>Emuladores de Firestore y Storage con 3 tarjetas de prueba. Portal con <b>identidad simulada</b>: se elige usuario y rol; con <code>Viewer</code> el backend responde 403. Publicar, retirar, reactivar, cambiar de canal y abrir sin conexión.</td><td>Remote Config en vivo, App Check, Azure Blob e inicio de sesión de Microsoft</td></tr>
+  <tr><td><b>2. Con su tenant de Entra ID</b></td><td><code>az login --tenant &lt;id&gt;</code><br><code>npm run setup:entra -- --local</code><br><code>npm run local</code></td><td>Poder registrar aplicaciones en su tenant</td><td>Lo mismo que el nivel 1, con <b>inicio de sesión real de Microsoft</b> en el portal. <code>setup:entra</code> registra el portal en su tenant, le asigna el rol y escribe <code>.env.local</code> (fuera de git).</td><td>Remote Config en vivo, App Check y Azure Blob</td></tr>
+  <tr><td><b>3. Con sus cuentas de Azure y Firebase</b></td><td>Secciones 1 a 9 del README: <code>setup:real</code>, <code>setup:azure</code>, <code>setup:entra</code>, <code>setup:appcheck</code>; despliegue con <code>rebuild:azure</code></td><td>Proyecto de Firebase (Spark alcanza con imágenes en Azure; Blaze para Firebase Storage), suscripción de Azure y tenant</td><td>Todo, igual que los despliegues de la PoC</td><td>—</td></tr>
+</table>
+<p class="caption">Probado el 15 dic 2026 desde un clon limpio del repositorio público, sin <code>.env</code> ni claves. Nivel 1: listo en ~5 s; publicar desde el portal cambió la imagen en la app 267 ms después del clic, sin recargar; <code>npm run poc:emu</code>: 59 de 59. Nivel 2: el backend aceptó el token real de Entra (200), retiró una tarjeta y rechazó la identidad simulada (401). En local, <code>/catalog</code> e <code>/images/url</code> responden 200 porque no hay App Check; el 401 se comprueba en los despliegues.</p>
+<div class="figure"><div class="ttl">Tres formas de probar en local</div><svg viewBox="0 0 720 266" width="100%" role="img" aria-label="Tres formas de probar en local"><text x="233.0" y="18" text-anchor="middle" font-size="9.5" fill="#191919" font-weight="600">Inicio de sesión del portal</text><text x="371.0" y="18" text-anchor="middle" font-size="9.5" fill="#191919" font-weight="600">Backend</text><text x="509.0" y="18" text-anchor="middle" font-size="9.5" fill="#191919" font-weight="600">Catálogo y aviso en vivo</text><text x="647.0" y="18" text-anchor="middle" font-size="9.5" fill="#191919" font-weight="600">Imágenes</text><rect x="10" y="30" width="150" height="58" rx="8" fill="#fff" stroke="#cfcfcf" stroke-width="1"/><text x="85.0" y="57.0" text-anchor="middle" font-weight="600" font-size="10.5">1. Sin cuentas</text><text x="85.0" y="70.0" text-anchor="middle" font-size="8.5" fill="#666">npm run local</text><rect x="168" y="30" width="130" height="58" rx="8" fill="#f4f4f4" stroke="#9a9a9a" stroke-width="1"/><text x="233.0" y="57.0" text-anchor="middle" font-weight="600" font-size="10">Simulado</text><text x="233.0" y="70.0" text-anchor="middle" font-size="8" fill="#666">usuario y rol a elección</text><rect x="306" y="30" width="130" height="58" rx="8" fill="#f4f4f4" stroke="#9a9a9a" stroke-width="1"/><text x="371.0" y="57.0" text-anchor="middle" font-weight="600" font-size="10">En su equipo</text><text x="371.0" y="70.0" text-anchor="middle" font-size="8" fill="#666">localhost:3000</text><rect x="444" y="30" width="130" height="58" rx="8" fill="#f4f4f4" stroke="#9a9a9a" stroke-width="1"/><text x="509.0" y="57.0" text-anchor="middle" font-weight="600" font-size="10">Emulador Firestore</text><text x="509.0" y="70.0" text-anchor="middle" font-size="8" fill="#666">demo-tarjetas</text><rect x="582" y="30" width="130" height="58" rx="8" fill="#f4f4f4" stroke="#9a9a9a" stroke-width="1"/><text x="647.0" y="57.0" text-anchor="middle" font-weight="600" font-size="10">Emulador Storage</text><text x="647.0" y="70.0" text-anchor="middle" font-size="8" fill="#666">se borra al detener</text><rect x="10" y="100" width="150" height="58" rx="8" fill="#fff" stroke="#cfcfcf" stroke-width="1"/><text x="85.0" y="127.0" text-anchor="middle" font-weight="600" font-size="10.5">2. Su tenant de Entra</text><text x="85.0" y="140.0" text-anchor="middle" font-size="8.5" fill="#666">setup:entra -- --local</text><rect x="168" y="100" width="130" height="58" rx="8" fill="#e8f1fc" stroke="#0078d4" stroke-width="1.3"/><text x="233.0" y="127.0" text-anchor="middle" font-weight="600" font-size="10">Microsoft (real)</text><text x="233.0" y="140.0" text-anchor="middle" font-size="8" fill="#666">su tenant · .env.local</text><rect x="306" y="100" width="130" height="58" rx="8" fill="#f4f4f4" stroke="#9a9a9a" stroke-width="1"/><text x="371.0" y="127.0" text-anchor="middle" font-weight="600" font-size="10">En su equipo</text><text x="371.0" y="140.0" text-anchor="middle" font-size="8" fill="#666">localhost:3000</text><rect x="444" y="100" width="130" height="58" rx="8" fill="#f4f4f4" stroke="#9a9a9a" stroke-width="1"/><text x="509.0" y="127.0" text-anchor="middle" font-weight="600" font-size="10">Emulador Firestore</text><text x="509.0" y="140.0" text-anchor="middle" font-size="8" fill="#666">demo-tarjetas</text><rect x="582" y="100" width="130" height="58" rx="8" fill="#f4f4f4" stroke="#9a9a9a" stroke-width="1"/><text x="647.0" y="127.0" text-anchor="middle" font-weight="600" font-size="10">Emulador Storage</text><text x="647.0" y="140.0" text-anchor="middle" font-size="8" fill="#666">se borra al detener</text><rect x="10" y="170" width="150" height="58" rx="8" fill="#fff" stroke="#cfcfcf" stroke-width="1"/><text x="85.0" y="197.0" text-anchor="middle" font-weight="600" font-size="10.5">3. Sus cuentas</text><text x="85.0" y="210.0" text-anchor="middle" font-size="8.5" fill="#666">setup:* y rebuild:azure</text><rect x="168" y="170" width="130" height="58" rx="8" fill="#e8f1fc" stroke="#0078d4" stroke-width="1.3"/><text x="233.0" y="197.0" text-anchor="middle" font-weight="600" font-size="10">Microsoft (real)</text><text x="233.0" y="210.0" text-anchor="middle" font-size="8" fill="#666">su tenant</text><rect x="306" y="170" width="130" height="58" rx="8" fill="#e8f1fc" stroke="#0078d4" stroke-width="1.3"/><text x="371.0" y="197.0" text-anchor="middle" font-weight="600" font-size="10">Container Apps</text><text x="371.0" y="210.0" text-anchor="middle" font-size="8" fill="#666">o localhost con .env</text><rect x="444" y="170" width="130" height="58" rx="8" fill="#fdeee6" stroke="#e8710a" stroke-width="1.3"/><text x="509.0" y="191.0" text-anchor="middle" font-weight="600" font-size="10">Firestore</text><text x="509.0" y="204.0" text-anchor="middle" font-size="8" fill="#666">+ Remote Config</text><text x="509.0" y="216.0" text-anchor="middle" font-size="8" fill="#666">su proyecto de Firebase</text><rect x="582" y="170" width="130" height="58" rx="8" fill="#e8f1fc" stroke="#0078d4" stroke-width="1.3"/><text x="647.0" y="197.0" text-anchor="middle" font-weight="600" font-size="10">Azure Blob o Firebase</text><text x="647.0" y="210.0" text-anchor="middle" font-size="8" fill="#666">privado, App Check</text><rect x="168" y="246" width="14" height="10" rx="2" fill="#f4f4f4" stroke="#9a9a9a"/><text x="188" y="255" text-anchor="start" font-size="9" fill="#666" font-weight="400">en su equipo, sin cuenta</text><rect x="352" y="246" width="14" height="10" rx="2" fill="#e8f1fc" stroke="#0078d4"/><text x="372" y="255" text-anchor="start" font-size="9" fill="#666" font-weight="400">Microsoft / Azure, su cuenta</text><rect x="536" y="246" width="14" height="10" rx="2" fill="#fdeee6" stroke="#e8710a"/><text x="556" y="255" text-anchor="start" font-size="9" fill="#666" font-weight="400">Google / Firebase, su cuenta</text></svg></div>
+
 <h2>Anexo: cómo ejecutar</h2>
 <p>El repositorio es compatible con <b>Windows</b> (PowerShell; guía principal del README) y <b>macOS</b> (Terminal; sección macOS del README). Los scripts de configuración son los mismos en ambos.</p>
-<pre>npm install
-npm start                                    # portal y app web: http://localhost:3000
+<pre>npm ci
+npm run local                                # sin cuentas: emuladores + datos de prueba + identidad simulada
+npm run setup:entra -- --local               # opcional: inicio de sesión real con su tenant de Entra ID
+npm start                                    # con servicios reales (.env): http://localhost:3000
 npm run mobile:config
 cd mobile &amp;&amp; flutter run -d web-server --web-port 5050 --dart-define-from-file=config.json
 npm run poc:emu                              # verificaciones automáticas, sin nube
