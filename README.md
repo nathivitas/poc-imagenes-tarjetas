@@ -432,8 +432,22 @@ La app obtiene un token antes de leer Firestore y muestra el estado en el panel:
 - **Modo aplicación**: `npm run setup:appcheck -- --enforce` rechaza las solicitudes sin token. Ojo: `check:rules` y `test:e2e` dejarían de funcionar contra el proyecto real, porque corren desde Node sin App Check. Para volver: ejecutar `setup:appcheck` sin `--enforce`.
 - Para un dominio real: `npm run setup:appcheck -- --domain canales.banco.com`.
 - App Check protege Firestore (en modo monitoreo) y el pedido de URL de imágenes (`/images/url`, exigido con `IMAGE_APPCHECK=enforce`). Un `<img>` no puede enviar el token: por eso se exige al pedir la URL firmada y no al descargar el archivo.
-- **Firebase Remote Config** es otra herramienta, no la configuración del proyecto: el backend publica ahí `catalog_version` (o `azure_catalog_version`) como señal del catálogo. La configuración de Firebase del proyecto está versionada en `firebase.json`, `.firebaserc`, `firestore.rules` y `storage.rules`.
+- **Firebase Remote Config** es otra herramienta, no la configuración del proyecto: ver [Remote Config](#remote-config). La configuración de Firebase del proyecto está versionada en `firebase.json`, `.firebaserc`, `firestore.rules` y `storage.rules`.
 - La app Flutter usa el mismo App Check en web. En iOS y Android se usan App Attest y Play Integrity, que no tienen costo; en web cada verificación de reCAPTCHA se cobra (ver el informe en `docs/`).
+
+### Remote Config
+
+En esta PoC, Remote Config **solo lleva un número de versión**; no mueve nada. La app se actualiza igual sin él.
+
+1. Al publicar una imagen, el backend guarda el archivo en el almacén y actualiza el catálogo en Firestore, en una sola transacción.
+2. Justo después sube el parámetro `catalog_version` de Remote Config (por ejemplo, de 41 a 42). Nunca lo baja. El despliegue de Azure usa su propio parámetro, `azure_catalog_version` ([backend/src/remoteConfig.js](backend/src/remoteConfig.js)).
+3. La app web escucha Remote Config en tiempo real, pero solo muestra ese número en el recuadro «Remote Config» y anota el cambio en el panel de eventos. La app Flutter no lo lee.
+
+**Lo que actualiza la app es el listener de Firestore:** recibe el producto cambiado, pide la URL firmada y descarga la imagen. Remote Config no participa.
+
+**Por qué está:** es la señal de los escenarios sin Firestore (A2 y B del informe). Ahí el catálogo sería un `catalog.json` junto a las imágenes y Remote Config le diría a la app «salió la versión 42, vuelve a bajar el catálogo». La PoC ya publica esa señal, así que esa parte de esos escenarios quedó probada.
+
+**Con Firebase Storage y Firestore (escenario A1) o con Azure Blob y Firestore (H1)** es redundante: no tiene costo, no molesta y sirve como contador visible en la demo. Para apagarlo, `REMOTE_CONFIG_ENABLED=false` en `.env` (o como variable del Container App): el backend deja de publicar y el recuadro de la app se queda en el último número.
 
 ### Cobertura de los escenarios de la PoC
 
