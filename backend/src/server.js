@@ -51,6 +51,8 @@ if (config.storageEmulatorHost) {
 }
 
 const api = express.Router();
+// Respuestas del portal: siempre frescas (después de publicar o retirar, el listado debe cambiar ya)
+api.use((req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
 api.use(requirePublisher());
 
 // Listado para el portal (galería de PowerApps). Sin URL de imágenes: el portal pide los bytes aparte.
@@ -64,7 +66,10 @@ api.get('/cards/:productId/image', wrap(async (req, res) => {
   const p = await getProduct(req.params.productId);
   if (!p?.imagePath) throw new HttpError(404, 'not_found', 'Producto sin imagen');
   const { buffer, contentType } = await (await storeFor(p.imageStore ?? 'firebase')).download(p.imagePath);
-  res.set({ 'Content-Type': contentType ?? 'application/octet-stream', 'Cache-Control': 'private, max-age=300',
+  // Con ?v= igual a la versión vigente, la miniatura de esa versión no cambia nunca: se puede guardar.
+  // Sin v (o con otra), no se guarda: así una versión nueva se ve apenas se publica.
+  const sameVersion = Number(req.query.v) === p.imageVersion;
+  res.set({ 'Content-Type': contentType ?? 'application/octet-stream', 'Cache-Control': sameVersion ? 'private, max-age=86400, immutable' : 'no-store',
     'Content-Disposition': 'inline', 'X-Content-Type-Options': 'nosniff' });
   res.send(buffer);
 }));

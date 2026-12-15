@@ -281,7 +281,11 @@ Necesitas un navegador normal: los navegadores automatizados no obtienen el toke
 ### Prueba 3 · Retirar y reactivar
 
 1. En el portal, **Retirar** Tarjeta Platinum: desaparece de las dos apps (más tarde en la de Remote Config).
-2. **Reactivar**: vuelve en las dos.
+2. **Reactivar**: vuelve en las dos, **con su imagen** y sin recargar (sale de la caché local, sin descargarla).
+
+> **Las ventanas tapadas cuentan como segundo plano.** En macOS, al hacer clic en la ventana del portal solo esa ventana de Chrome pasa al frente; si las otras quedan **completamente tapadas** (por ejemplo, por el editor), Chrome las trata como ocultas. Firestore sigue avisando igual, pero **Remote Config pausa el aviso en vivo** y la app de Remote Config no cambia hasta que su ventana vuelve a verse (entonces se pone al día sola, «al volver a primer plano») o se recarga. Para la demo: **Ventana → Traer todo al frente** en Chrome, o que ninguna otra aplicación tape las ventanas. Es el mismo punto débil de la [prueba 4](#prueba-4--app-en-segundo-plano-punto-débil-de-remote-config), en una situación cotidiana.
+
+> **Corregido el 15 dic 2026:** al reactivar una tarjeta (o volver a un canal) la imagen quedaba en blanco hasta recargar. La app recordaba la versión mostrada por producto y no por elemento, así que la tarjeta nueva no cargaba su imagen. Ahora la versión se guarda en cada `<img>`; probado con 3 retiros y reactivaciones seguidos y cambio de canal, en los dos modos.
 
 ### Prueba 4 · App en segundo plano (punto débil de Remote Config)
 

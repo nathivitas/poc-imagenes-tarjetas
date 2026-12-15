@@ -378,7 +378,7 @@ Las rutas `/api/...` requieren un token de Entra ID con el rol `CardImages.Publi
 | Método | Ruta | Uso |
 |---|---|---|
 | `GET` | `/api/cards` | Catálogo, para el portal. Sin URL de imágenes |
-| `GET` | `/api/cards/:productId/image` | Bytes de la imagen vigente, para la miniatura del portal. Ninguna URL del almacén llega al navegador |
+| `GET` | `/api/cards/:productId/image?v=` | Bytes de la imagen vigente, para la miniatura del portal. Ninguna URL del almacén llega al navegador. Con `v` igual a la versión vigente se guarda en la caché del navegador (cada versión es una dirección distinta, así nunca se ve la anterior); sin `v`, no se guarda. El resto de `/api/...` responde con `Cache-Control: no-store` |
 | `POST` | `/api/cards/:productId/image` | `multipart/form-data` con `image`, `name` y `channels`. Crea el producto si no existe |
 | `PATCH` | `/api/cards/:productId` | JSON `{ name?, channels? }` |
 | `POST` | `/api/cards/:productId/retire` · `/reactivate` | Cambia el estado; nunca borra archivos |

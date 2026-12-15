@@ -103,7 +103,8 @@ const thumbs = new Map(); // productId@versión → object URL
 async function loadThumb(img) {
   const key = `${img.dataset.thumb}@${img.dataset.v}`;
   if (!thumbs.has(key)) {
-    const res = await fetch(`/api/cards/${encodeURIComponent(img.dataset.thumb)}/image`, { headers: await headers() });
+    // ?v= en la URL: cada versión es una dirección distinta, así la caché nunca muestra la anterior
+    const res = await fetch(`/api/cards/${encodeURIComponent(img.dataset.thumb)}/image?v=${img.dataset.v}`, { headers: await headers() });
     if (!res.ok) return;
     thumbs.set(key, URL.createObjectURL(await res.blob()));
   }

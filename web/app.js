@@ -49,7 +49,6 @@ if (useEmulators) connectFirestoreEmulator(db, ...emulators.firestore);
 // ---------- estado y UI ----------
 const $ = (id) => document.getElementById(id);
 const products = new Map(); // productId → datos del catálogo
-const shownVersion = new Map(); // productId → imageVersion pintada (evita descargas repetidas)
 const stats = { events: 0, downloads: 0 };
 let channel = localStorage.getItem('poc.channel') ?? 'persona';
 $('channel').value = channel;
@@ -99,9 +98,11 @@ function render(changedIds = new Set()) {
     el.querySelector('.ver').textContent = `v${p.imageVersion}`;
     const img = el.querySelector('img');
     img.alt = p.name;
-    // Solo se cambia la imagen si la versión es nueva
-    if (shownVersion.get(p.productId) !== p.imageVersion) {
-      shownVersion.set(p.productId, p.imageVersion);
+    // Solo se cambia la imagen si la versión es nueva PARA ESTE ELEMENTO. La versión se guarda en el
+    // propio <img>: una tarjeta que se quita (retiro o cambio de canal) y vuelve es un elemento nuevo,
+    // sin imagen, y la carga otra vez (desde la caché local, sin descargar).
+    if (img.dataset.v !== String(p.imageVersion)) {
+      img.dataset.v = String(p.imageVersion);
       showImage(img, p);
     }
     grid.append(el); // mantiene el orden
@@ -161,12 +162,12 @@ function pruneImageCache() {
 async function showImage(img, p) {
   try {
     const blob = await imageBlob(p);
-    if (shownVersion.get(p.productId) !== p.imageVersion) return; // llegó una versión más nueva
+    if (img.dataset.v !== String(p.imageVersion)) return; // llegó una versión más nueva
     const previous = img.src;
     img.src = URL.createObjectURL(blob);
     if (previous.startsWith('blob:')) URL.revokeObjectURL(previous);
   } catch (err) {
-    shownVersion.delete(p.productId); // se reintenta con el próximo cambio
+    delete img.dataset.v; // se reintenta con el próximo cambio
     log(`no se pudo cargar ${p.productId} v${p.imageVersion}: ${err.message}`);
   }
 }
