@@ -1,7 +1,7 @@
 // Dónde viven los archivos de imagen. Mismo contrato para ambos proveedores:
 //   save(path, buffer, { contentType, cacheControl, metadata })  → nunca sobrescribe (409 si existe)
 //   info(path) → { exists, cacheControl, contentType, bytes }
-//   publicUrl(path) → URL permanente que guarda el catálogo (con el almacén privado, sola no sirve)
+//   publicUrl(path) → URL directa sin firma (con el almacén privado no sirve; solo para pruebas y diagnóstico)
 //   signedUrl(path, ttlSeconds) → URL firmada de solo lectura que caduca (null en el emulador)
 import { config } from './config.js';
 import { HttpError } from './errors.js';
@@ -120,3 +120,9 @@ async function azureStore() {
 }
 
 export const imageStore = await (config.imageStore === 'azure' ? azureStore() : firebaseStore());
+
+/** Almacén de un proveedor concreto (p. ej. el de origen al migrar). Reutiliza el activo si coincide. */
+export async function storeFor(provider) {
+  if (provider === imageStore.provider) return imageStore;
+  return provider === 'azure' ? azureStore() : firebaseStore();
+}

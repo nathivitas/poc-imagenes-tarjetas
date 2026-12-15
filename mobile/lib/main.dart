@@ -25,6 +25,9 @@ const _cfg = (
   bucket: String.fromEnvironment('STORAGE_BUCKET'),
   appCheckKey: String.fromEnvironment('APP_CHECK_SITE_KEY'),
   backendUrl: String.fromEnvironment('BACKEND_URL', defaultValue: 'http://localhost:3000'),
+  // document: un solo documento con el catálogo (1 lectura por apertura) | collection: 1 lectura por producto
+  catalogMode: String.fromEnvironment('CATALOG_MODE', defaultValue: 'document'),
+  catalogDoc: String.fromEnvironment('CATALOG_DOC', defaultValue: 'catalogView/current'),
   catalogCollection: String.fromEnvironment('CATALOG_COLLECTION', defaultValue: 'cardProducts'),
 );
 
@@ -108,21 +111,24 @@ class TarjetasApp extends StatelessWidget {
   }
 }
 
-/// Un producto del catálogo (contrato común con la app web).
+/// Un producto del catálogo (contrato común con la app web). Viene del mapa `products`
+/// del documento único del catálogo.
 class CatalogCard {
-  CatalogCard.fromDoc(DocumentSnapshot<Map<String, dynamic>> d)
-      : id = d.id,
-        name = d.data()?['name'] as String? ?? d.id,
-        status = d.data()?['status'] as String? ?? 'active',
-        channels = List<String>.from(d.data()?['channels'] as List? ?? const []),
-        imageVersion = (d.data()?['imageVersion'] as num?)?.toInt() ?? 0,
-        imagePath = d.data()?['imagePath'] as String? ?? '',
-        updatedAt = (d.data()?['updatedAt'] as Timestamp?)?.toDate();
+  CatalogCard.fromMap(this.id, Map<String, dynamic> d)
+      : name = d['name'] as String? ?? id,
+        status = d['status'] as String? ?? 'active',
+        channels = List<String>.from(d['channels'] as List? ?? const []),
+        imageVersion = (d['imageVersion'] as num?)?.toInt() ?? 0,
+        imagePath = d['imagePath'] as String? ?? '',
+        updatedAt = (d['updatedAt'] as Timestamp?)?.toDate();
 
   final String id, name, status, imagePath;
   final List<String> channels;
   final int imageVersion;
   final DateTime? updatedAt;
+
+  bool sameAs(CatalogCard o) =>
+      status == o.status && imageVersion == o.imageVersion && name == o.name && channels.join(',') == o.channels.join(',');
 }
 
 class CatalogScreen extends StatefulWidget {
@@ -136,7 +142,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
   final _cards = <String, CatalogCard>{};
   final _flash = <String>{};
   final _log = <String>[];
-  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _sub;
+  StreamSubscription<void>? _sub;
   String _channel = 'persona';
   bool _fromCache = true;
   bool _first = true;
@@ -147,23 +153,39 @@ class _CatalogScreenState extends State<CatalogScreen> {
   void initState() {
     super.initState();
     // El "push": una conexión abierta; Firestore envía cada cambio del catálogo.
-    _sub = FirebaseFirestore.instance
-        .collection(_cfg.catalogCollection)
-        .snapshots(includeMetadataChanges: true)
-        .listen(_onSnapshot, onError: (Object e) => _addLog('error del listener: $e'));
+    // CATALOG_MODE: document = UN documento con todo el catálogo (1 lectura por apertura y por cambio);
+    // collection = la colección (1 lectura por producto). En los dos casos se arma el catálogo completo.
+    final db = FirebaseFirestore.instance;
+    _sub = _cfg.catalogMode == 'collection'
+        ? db.collection(_cfg.catalogCollection).snapshots(includeMetadataChanges: true).listen(
+            (snap) => _onCatalog(
+              snap.docs.isEmpty && snap.metadata.isFromCache ? null : {for (final d in snap.docs) d.id: d.data()},
+              snap.metadata.isFromCache,
+            ),
+            onError: (Object e) => _addLog('error del listener: $e'),
+          )
+        : db.doc(_cfg.catalogDoc).snapshots(includeMetadataChanges: true).listen(
+            (snap) => _onCatalog(
+              snap.exists ? Map<String, dynamic>.from(snap.data()?['products'] as Map? ?? const {}) : null,
+              snap.metadata.isFromCache,
+            ),
+            onError: (Object e) => _addLog('error del listener: $e'),
+          );
   }
 
-  void _onSnapshot(QuerySnapshot<Map<String, dynamic>> snap) {
+  /// [raw]: productId → datos del producto; null mientras la caché está vacía en la primera apertura.
+  void _onCatalog(Map<String, dynamic>? raw, bool fromCache) {
     final now = DateTime.now();
     setState(() {
-      _fromCache = snap.metadata.isFromCache;
-      for (final ch in snap.docChanges) {
-        final prev = _cards[ch.doc.id];
-        if (ch.type == DocumentChangeType.removed) {
-          _cards.remove(ch.doc.id);
-          continue;
-        }
-        final c = CatalogCard.fromDoc(ch.doc);
+      _fromCache = fromCache;
+      if (raw == null) return;
+      final next = {
+        for (final e in raw.entries) e.key: CatalogCard.fromMap(e.key, Map<String, dynamic>.from(e.value as Map)),
+      };
+      _cards.removeWhere((id, _) => !next.containsKey(id));
+      for (final c in next.values) {
+        final prev = _cards[c.id];
+        if (prev != null && prev.sameAs(c)) continue;
         _cards[c.id] = c;
         if (_first) continue;
 
@@ -184,8 +206,9 @@ class _CatalogScreenState extends State<CatalogScreen> {
           if (mounted) setState(() => _flash.remove(c.id));
         });
       }
-      if (_first && snap.docChanges.isNotEmpty) {
-        _addLog('catálogo inicial: ${_cards.length} productos (${snap.metadata.isFromCache ? 'caché' : 'servidor'})', setStateToo: false);
+      if (_first) {
+        final how = _cfg.catalogMode == 'collection' ? 'colección ${_cfg.catalogCollection}' : '1 documento';
+        _addLog('catálogo inicial: ${_cards.length} productos · $how · ${fromCache ? 'caché' : 'servidor'}', setStateToo: false);
         _first = false;
       }
     });

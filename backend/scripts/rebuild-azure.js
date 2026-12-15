@@ -77,10 +77,9 @@ for (const name of ['poc-tarjetas-firebase', 'poc-tarjetas-azure']) {
       const direct = `https://${readEnv('AZURE_STORAGE_ACCOUNT')}.blob.core.windows.net/${readEnv('AZURE_STORAGE_CONTAINER')}/${p.imagePath}`;
       const st = await fetch(direct).then((r) => r.status).catch(() => 0);
       check(st >= 400, `enlace directo a ${p.imagePath} → ${st} (se espera rechazo)`);
-      if (p.previewUrl) {
-        const signed = await fetch(p.previewUrl).then((r) => r.status).catch(() => 0);
-        check(signed === 200, `URL firmada de ${p.productId} → ${signed}`);
-      }
+      const thumb = await fetch(`${url}/api/cards/${p.productId}/image`, { headers: { authorization: `Bearer ${token}` } })
+        .then((r) => r.status).catch(() => 0);
+      check(thumb === 200, `miniatura del portal de ${p.productId} con sesión → ${thumb}`);
     } else {
       check(false, 'el catálogo de Azure no devolvió productos');
     }

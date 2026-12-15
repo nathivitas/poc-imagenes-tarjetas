@@ -97,6 +97,20 @@ function show(r, ms) {
 const fmt = (iso) => (iso ? new Date(iso).toLocaleString('es') : '—');
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
+// Miniaturas: el backend entrega los bytes (con el token de Entra ID) y se muestran como blob:.
+// Ninguna URL del almacén llega al navegador; «Copiar dirección de imagen» solo da un blob: local.
+const thumbs = new Map(); // productId@versión → object URL
+async function loadThumb(img) {
+  const key = `${img.dataset.thumb}@${img.dataset.v}`;
+  if (!thumbs.has(key)) {
+    const res = await fetch(`/api/cards/${encodeURIComponent(img.dataset.thumb)}/image`, { headers: await headers() });
+    if (!res.ok) return;
+    thumbs.set(key, URL.createObjectURL(await res.blob()));
+  }
+  img.src = thumbs.get(key);
+}
+document.addEventListener('contextmenu', (e) => { if (e.target.closest?.('img[data-thumb]')) e.preventDefault(); });
+
 let catalog = [];
 async function loadCatalog() {
   const r = await api('GET', '/cards');
@@ -111,7 +125,7 @@ async function loadCatalog() {
   $('ids').innerHTML = r.json.items.map((p) => `<option value="${esc(p.productId)}">${esc(p.name)}</option>`).join('');
   tbody.innerHTML = r.json.items.map((p) => `
     <tr>
-      <td><img src="${esc(p.previewUrl ?? '')}" alt="" referrerpolicy="no-referrer"></td>
+      <td><img data-thumb="${esc(p.productId)}" data-v="${p.imageVersion}" alt="" draggable="false"></td>
       <td><b>${esc(p.name)}</b><br><small>${esc(p.productId)}</small></td>
       <td>${esc(p.channels?.join(', '))}</td>
       <td>v${p.imageVersion}</td>
@@ -120,6 +134,7 @@ async function loadCatalog() {
       <td><button class="small secondary" data-act="${p.status === 'active' ? 'retire' : 'reactivate'}" data-id="${esc(p.productId)}">
         ${p.status === 'active' ? 'Retirar' : 'Reactivar'}</button></td>
     </tr>`).join('') || '<tr><td colspan="7">Sin productos. Publica el primero.</td></tr>';
+  tbody.querySelectorAll('img[data-thumb]').forEach(loadThumb);
   loadAudit();
 }
 

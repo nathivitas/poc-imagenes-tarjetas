@@ -58,4 +58,7 @@ export const config = {
 
   channels: ['persona', 'empresas'],
   remoteConfigEnabled: env.REMOTE_CONFIG_ENABLED === 'true',
+  // Qué escuchan las apps: document = un solo documento con todo el catálogo (1 lectura por apertura)
+  // | collection = la colección de productos (1 lectura por producto). El backend escribe siempre los dos.
+  catalogMode: env.CATALOG_MODE === 'collection' ? 'collection' : 'document',
 };

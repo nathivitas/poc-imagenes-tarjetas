@@ -4,9 +4,9 @@ import { fileURLToPath } from 'node:url';
 import { config } from './config.js';
 import { HttpError } from './errors.js';
 import { requirePublisher } from './auth.js';
-import { imageStore } from './imageStore.js';
-import { publishImage, updateProduct, listProducts, listAudit } from './catalog.js';
-import { imageUrlHandler, requireAppCheck, rateLimit, signedUrlFor } from './imageAccess.js';
+import { imageStore, storeFor } from './imageStore.js';
+import { publishImage, updateProduct, listProducts, getProduct, listAudit, ensureCatalogView, catalogViewPath } from './catalog.js';
+import { imageUrlHandler, requireAppCheck, rateLimit } from './imageAccess.js';
 
 const app = express();
 app.disable('x-powered-by');
@@ -45,12 +45,20 @@ if (config.storageEmulatorHost) {
 const api = express.Router();
 api.use(requirePublisher());
 
-// Listado para el portal (galería de PowerApps)
+// Listado para el portal (galería de PowerApps). Sin URL de imágenes: el portal pide los bytes aparte.
 api.get('/cards', wrap(async (req, res) => {
-  // previewUrl: URL firmada para la miniatura del portal (el almacén es privado)
-  const items = await listProducts();
-  for (const p of items) if (p.imagePath) p.previewUrl = (await signedUrlFor(p.imagePath, req)).url;
-  res.json({ items });
+  res.json({ items: await listProducts() });
+}));
+
+// Miniatura del portal: el backend entrega los bytes, solo a usuarios con el rol publicador.
+// Ninguna URL del almacén (ni firmada) llega al navegador del portal.
+api.get('/cards/:productId/image', wrap(async (req, res) => {
+  const p = await getProduct(req.params.productId);
+  if (!p?.imagePath) throw new HttpError(404, 'not_found', 'Producto sin imagen');
+  const { buffer, contentType } = await (await storeFor(p.imageStore ?? 'firebase')).download(p.imagePath);
+  res.set({ 'Content-Type': contentType ?? 'application/octet-stream', 'Cache-Control': 'private, max-age=300',
+    'Content-Disposition': 'inline', 'X-Content-Type-Options': 'nosniff' });
+  res.send(buffer);
 }));
 
 // Publicar foto (crea el producto si no existe). multipart/form-data: image, name?, channels?
@@ -98,6 +106,9 @@ app.get('/firebase-config.js', (_req, res) => {
     // Qué despliegue es: almacén de imágenes y colección del catálogo que escuchan las apps
     `export const imageStore = ${JSON.stringify(config.imageStore)};\n` +
     `export const catalogCollection = ${JSON.stringify(`${config.catalogPrefix}cardProducts`)};\n` +
+    // Las apps escuchan un solo documento con todo el catálogo público
+    `export const catalogDoc = ${JSON.stringify(catalogViewPath)};\n` +
+    `export const catalogMode = ${JSON.stringify(config.catalogMode)};\n` +
     `export const remoteConfigParam = ${JSON.stringify(`${config.catalogPrefix}catalog_version`)};\n` +
     // Datos públicos para MSAL (no son secretos)
     `export const entra = ${JSON.stringify({
@@ -131,6 +142,14 @@ app.use((err, _req, res, _next) => {
   console.error(err);
   res.status(500).json({ error: { code: 'internal', message: 'Error interno' } });
 });
+
+// La vista de un documento debe existir antes de que las apps la escuchen (p. ej. catálogo previo a esta versión)
+try {
+  const v = await ensureCatalogView();
+  console.log(`→ vista del catálogo ${catalogViewPath}: ${v.rebuilt ? `reconstruida (${v.products} productos)` : `al día (${v.products} productos)`}`);
+} catch (err) {
+  console.error(`[catalogo] no se pudo verificar la vista ${catalogViewPath}: ${err.message}`);
+}
 
 app.listen(config.port, () => {
   console.log(`Backend Canales en http://localhost:${config.port}  (auth=${config.authMode}, proyecto=${config.projectId})`);

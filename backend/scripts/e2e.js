@@ -2,7 +2,7 @@
 // Levanta el backend, abre un listener como lo haría la app y publica por HTTP.
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { collection, onSnapshot } from 'firebase/firestore';
+import { collection, doc as docRef, getDoc, onSnapshot } from 'firebase/firestore';
 import { clientSdk } from './client.js';
 import { renderCard, randomDesign } from './cards.js';
 import { imageStore } from '../src/imageStore.js';
@@ -32,19 +32,28 @@ await new Promise((resolve, reject) => {
 const { db } = clientSdk();
 const state = new Map();
 const waiters = [];
-const unsubscribe = onSnapshot(collection(db, 'cardProducts'), (snap) => {
+// Como las apps: según CATALOG_MODE, un solo documento con todo el catálogo o la colección de productos.
+// En los dos casos se arma el catálogo completo y se compara para saber qué cambió.
+const modeArg = process.argv.includes('--mode') ? process.argv[process.argv.indexOf('--mode') + 1] : process.env.CATALOG_MODE;
+const MODE = modeArg === 'collection' ? 'collection' : 'document';
+console.log(`Modo del catálogo: ${MODE}`);
+function onCatalog(next) {
   const now = Date.now();
-  for (const ch of snap.docChanges()) {
-    const d = ch.doc.data();
-    state.set(ch.doc.id, d);
+  for (const [id, d] of Object.entries(next)) {
+    const prev = state.get(id);
+    if (prev && prev.imageVersion === d.imageVersion && prev.status === d.status && prev.name === d.name) continue;
+    state.set(id, d);
     for (const w of [...waiters]) {
-      if (w.match(ch.doc.id, d)) {
+      if (w.match(id, d)) {
         waiters.splice(waiters.indexOf(w), 1);
         w.resolve({ doc: d, receivedAt: now });
       }
     }
   }
-});
+}
+const unsubscribe = MODE === 'collection'
+  ? onSnapshot(collection(db, 'cardProducts'), (snap) => onCatalog(Object.fromEntries(snap.docs.map((d) => [d.id, d.data()]))))
+  : onSnapshot(docRef(db, 'catalogView/current'), (snap) => snap.exists() && onCatalog(snap.get('products') ?? {}));
 const waitFor = (match, ms = 10_000) =>
   new Promise((resolve, reject) => {
     const w = { match, resolve };
@@ -72,20 +81,34 @@ try {
   const { doc, receivedAt } = await pending;
   check(r.status === 201, 'publicar imagen nueva → 201', `v${before} → v${r.body.product?.imageVersion}`);
   check(new RegExp(`/v${before + 1}-[0-9a-f]{32}\\.png$`).test(doc.imagePath), 'la URL cambia con la versión (nombre inmutable y no adivinable)', doc.imagePath);
-  const guessed = doc.imageUrl.replace(/-[0-9a-f]{32}(?=\.png)/, '');
+  const directUrl = imageStore.publicUrl(doc.imagePath);
+  const guessed = directUrl.replace(/-[0-9a-f]{32}(?=\.png)/, '');
   const g = await fetch(guessed);
   check(!g.ok, 'adivinar la URL sin la huella no funciona', `HTTP ${g.status}`);
   console.log(`  ⏱  publicación → aviso en el listener: ${receivedAt - t0} ms (incluye validación y subida)`);
   console.log(`  ⏱  commit en Firestore → aviso: ${receivedAt - doc.updatedAt.toMillis()} ms`);
 
+  // El documento único y la colección se escriben en la misma transacción: deben coincidir
+  const [viewSnap, prodSnap] = await Promise.all([getDoc(docRef(db, 'catalogView/current')), getDoc(docRef(db, 'cardProducts', 'tarjeta-oro'))]);
+  const inView = viewSnap.get('products')?.['tarjeta-oro'];
+  check(inView?.imageVersion === prodSnap.get('imageVersion') && inView?.imagePath === prodSnap.get('imagePath'),
+    'documento único y colección coinciden', `v${inView?.imageVersion} · ${Object.keys(viewSnap.get('products') ?? {}).length} productos en 1 documento`);
+
   // Almacén privado: el enlace permanente no sirve; sin App Check no se entregan URL firmadas
-  const direct = await fetch(doc.imageUrl);
+  const direct = await fetch(imageStore.publicUrl(doc.imagePath));
   check(!direct.ok, 'el enlace directo al almacén no abre la imagen (almacén privado)', `HTTP ${direct.status}`);
   const noAc = await fetch(`${BASE}/images/url?productId=tarjeta-oro&v=${before + 1}`);
   check(noAc.status === 401, 'pedir URL firmada sin App Check → 401', `HTTP ${noAc.status}`);
   // La URL firmada (aquí, la miniatura del portal) sí descarga la imagen
-  const cards = await (await fetch(`${BASE}/api/cards`, { headers: PUBLISHER })).json();
-  const signed = cards.items.find((c) => c.productId === 'tarjeta-oro')?.previewUrl;
+  // El portal no recibe ninguna URL: ni directa ni firmada
+  const cardsText = await (await fetch(`${BASE}/api/cards`, { headers: PUBLISHER })).text();
+  check(!/imageUrl|previewUrl|https?:\/\/[^"]*cards\//.test(cardsText), 'el listado del portal no trae URL de imágenes');
+  const thumb = await fetch(`${BASE}/api/cards/tarjeta-oro/image`, { headers: PUBLISHER });
+  check(thumb.ok && thumb.headers.get('content-type')?.startsWith('image/'), 'miniatura del portal: bytes con sesión de publicador', `HTTP ${thumb.status}`);
+  const thumbAnon = await fetch(`${BASE}/api/cards/tarjeta-oro/image`);
+  check(thumbAnon.status === 401, 'miniatura del portal sin sesión → 401', `HTTP ${thumbAnon.status}`);
+  // URL firmada como la que recibe la app (en el emulador no hay firma: la sirve el backend)
+  const signed = (await imageStore.signedUrl(doc.imagePath, 60)) ?? `${BASE}/emulator-images/${doc.imagePath}`;
   const imgRes = await fetch(signed);
   const cc = imgRes.headers.get('cache-control') ?? '';
   check(imgRes.ok && imgRes.headers.get('content-type')?.startsWith('image/png'), 'la URL firmada descarga la imagen', `${img.length} B`);

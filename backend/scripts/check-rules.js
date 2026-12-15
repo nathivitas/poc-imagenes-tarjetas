@@ -18,10 +18,14 @@ async function expect(label, fn, shouldSucceed) {
   }
 }
 
-const CATALOG = `${process.env.CATALOG_PREFIX ?? ''}cardProducts`;
-await expect('leer el catálogo', () => getDocs(collection(db, CATALOG)), true);
+const PREFIX = process.env.CATALOG_PREFIX ?? '';
+const CATALOG = `${PREFIX}cardProducts`;
+const VIEW = `${PREFIX}catalogView/current`;
+await expect('leer el catálogo (documento único)', () => getDoc(doc(db, VIEW)), true);
+await expect('leer los productos uno por uno (CATALOG_MODE=collection)', () => getDocs(collection(db, CATALOG)), true);
+await expect('escribir el documento del catálogo', () => setDoc(doc(db, VIEW), { products: {} }), false);
 // La ruta de la imagen se toma del catálogo: los nombres no son adivinables
-const { imagePath } = (await getDoc(doc(db, CATALOG, 'tarjeta-oro'))).data();
+const { imagePath } = (await getDoc(doc(db, VIEW))).get('products')['tarjeta-oro'];
 await expect('crear producto desde el cliente', () => setDoc(doc(db, CATALOG, 'hack'), { name: 'x' }), false);
 await expect('cambiar imageUrl desde el cliente', () => updateDoc(doc(db, CATALOG, 'tarjeta-oro'), { imageUrl: 'https://evil' }), false);
 await expect('leer auditLog desde el cliente', () => getDocs(collection(db, 'auditLog')), false);

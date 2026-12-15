@@ -2,9 +2,9 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js';
 import {
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
-  connectFirestoreEmulator, collection, onSnapshot,
+  connectFirestoreEmulator, collection, doc, onSnapshot,
 } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
-import { firebaseConfig, useEmulators, emulators, appCheckSiteKey, catalogCollection, remoteConfigParam } from '/firebase-config.js';
+import { firebaseConfig, useEmulators, emulators, appCheckSiteKey, catalogCollection, catalogDoc, catalogMode, remoteConfigParam } from '/firebase-config.js';
 
 const app = initializeApp(firebaseConfig);
 
@@ -140,23 +140,28 @@ async function showImage(img, p) {
 }
 
 // ---------- listener del catálogo (el "push") ----------
+// CATALOG_MODE del backend decide qué se escucha:
+//   document   → un solo documento con todo el catálogo: 1 lectura por apertura y 1 por cambio
+//   collection → la colección de productos: 1 lectura por producto al abrir y 1 por producto cambiado
+// En los dos casos se arma el catálogo completo y se compara con lo que había para saber qué cambió.
 let first = true;
-onSnapshot(collection(db, catalogCollection), { includeMetadataChanges: true }, (snap) => {
-  const conn = $('conn');
-  conn.textContent = snap.metadata.fromCache ? 'desde caché / sin conexión' : 'en vivo';
-  conn.className = `pill ${snap.metadata.fromCache ? 'cache' : 'live'}`;
+const same = (a, b) => a.status === b.status && a.imageVersion === b.imageVersion && a.name === b.name
+  && JSON.stringify(a.channels) === JSON.stringify(b.channels);
 
-  const changes = snap.docChanges();
-  if (!changes.length) return;
+function onCatalog(next, metadata) {
+  const conn = $('conn');
+  conn.textContent = metadata.fromCache ? 'desde caché / sin conexión' : 'en vivo';
+  conn.className = `pill ${metadata.fromCache ? 'cache' : 'live'}`;
+  if (!next) return; // caché vacía en la primera apertura: se espera al servidor
+
   const now = Date.now();
   const changed = new Set();
-
-  for (const ch of changes) {
-    const p = ch.doc.data();
-    const prev = products.get(ch.doc.id);
-    if (ch.type === 'removed') products.delete(ch.doc.id);
-    else products.set(ch.doc.id, p);
-    changed.add(ch.doc.id);
+  for (const id of products.keys()) if (!(id in next)) { products.delete(id); changed.add(id); }
+  for (const [id, p] of Object.entries(next)) {
+    const prev = products.get(id);
+    if (prev && same(prev, p)) continue;
+    products.set(id, p);
+    changed.add(id);
     if (first) continue;
 
     stats.events++;
@@ -166,15 +171,31 @@ onSnapshot(collection(db, catalogCollection), { includeMetadataChanges: true }, 
     if (!prev) what = 'nuevo producto';
     else if (prev.status !== p.status) what = p.status === 'retired' ? 'retirado' : 'reactivado';
     else if (prev.imageVersion !== p.imageVersion) what = `imagen v${prev.imageVersion} → v${p.imageVersion}`;
-    log(`${p.productId}: ${what}${lag !== null ? ` · ${lag} ms` : ''}`);
+    log(`${id}: ${what}${lag !== null ? ` · ${lag} ms` : ''}`);
   }
-  if (first) log(`catálogo inicial: ${products.size} productos (${snap.metadata.fromCache ? 'caché' : 'servidor'})`);
+  if (!changed.size && !first) return;
+  if (first) {
+    const how = catalogMode === 'collection' ? `colección ${catalogCollection}` : `1 documento (${catalogDoc})`;
+    log(`catálogo inicial: ${products.size} productos · ${how} · ${metadata.fromCache ? 'caché' : 'servidor'}`);
+  }
   first = false;
   render(changed);
-}, (err) => {
+}
+
+const onError = (err) => {
   $('conn').textContent = `error: ${err.code}`;
   log(`error del listener: ${err.message}`);
-});
+};
+if (catalogMode === 'collection') {
+  onSnapshot(collection(db, catalogCollection), { includeMetadataChanges: true }, (snap) => {
+    const next = Object.fromEntries(snap.docs.map((d) => [d.id, d.data()]));
+    onCatalog(snap.empty && snap.metadata.fromCache ? null : next, snap.metadata);
+  }, onError);
+} else {
+  onSnapshot(doc(db, catalogDoc), { includeMetadataChanges: true }, (snap) => {
+    onCatalog(snap.exists() ? snap.get('products') ?? {} : null, snap.metadata);
+  }, onError);
+}
 
 // ---------- Remote Config en tiempo real (opcional; no existe en los emuladores) ----------
 if (!useEmulators) {

@@ -10,6 +10,14 @@ import { publishCatalogVersion } from './remoteConfig.js';
 const products = db.collection(`${config.catalogPrefix}cardProducts`);
 const audit = db.collection(`${config.catalogPrefix}auditLog`);
 const catalogMeta = db.doc(`${config.catalogPrefix}catalogMeta/state`);
+// Vista pública del catálogo en UN documento: las apps escuchan solo este documento.
+// Cuesta 1 lectura por apertura (en lugar de 1 por producto) y 1 por usuario conectado y cambio.
+// Se escribe en la misma transacción que el producto: nunca queda desfasada.
+export const catalogViewPath = `${config.catalogPrefix}catalogView/current`;
+const catalogView = db.doc(catalogViewPath);
+const PUBLIC_FIELDS = ['productId', 'name', 'channels', 'status', 'imageVersion', 'imagePath', 'imageStore',
+  'imageWidth', 'imageHeight', 'updatedAt'];
+const VIEW_LIMIT_BYTES = 900_000; // un documento de Firestore admite hasta 1 MiB
 
 const PRODUCT_ID = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
 
@@ -74,6 +82,51 @@ function auditEntry(tx, entry) {
   tx.create(audit.doc(), { ...entry, at: FieldValue.serverTimestamp() });
 }
 
+const publicFields = (data) => Object.fromEntries(PUBLIC_FIELDS.filter((k) => data[k] !== undefined).map((k) => [k, data[k]]));
+
+/**
+ * Escribe el producto en la vista (dentro de la transacción). Si la vista falta o quedó desfasada
+ * (versión distinta a catalogMeta), la reconstruye completa con todos los productos.
+ * Todas las lecturas de la transacción deben ocurrir antes de las escrituras: por eso se llama
+ * con la vista ya leída y, si hace falta reconstruir, con la lista de productos ya leída.
+ */
+function writeView(tx, { viewSnap, metaSnap, allProducts, productId, fields, version }) {
+  const header = { version, updatedAt: FieldValue.serverTimestamp() };
+  if (allProducts) {
+    const products = Object.fromEntries(allProducts.map((d) => [d.id, publicFields(d.data())]));
+    products[productId] = { ...(products[productId] ?? {}), ...fields };
+    tx.set(catalogView, { ...header, products });
+  } else {
+    tx.set(catalogView, { ...header, products: { [productId]: fields } }, { merge: true });
+  }
+}
+
+/** ¿La vista debe reconstruirse? (no existe o su versión no coincide con la del catálogo) */
+const viewStale = (viewSnap, metaSnap) =>
+  !viewSnap.exists || viewSnap.get('version') !== (metaSnap.exists ? metaSnap.get('version') : 0);
+
+/** Reconstruye la vista desde los productos si falta o está desfasada. Idempotente; se llama al arrancar. */
+export async function ensureCatalogView() {
+  // Versiones anteriores guardaban la URL directa de la imagen en el catálogo público: se borra
+  const legacy = await products.where('imageUrl', '!=', null).get();
+  if (!legacy.empty) {
+    const batch = db.batch();
+    for (const d of legacy.docs) batch.update(d.ref, { imageUrl: FieldValue.delete() });
+    await batch.commit();
+    console.log(`→ catálogo: URL directa borrada de ${legacy.size} productos`);
+  }
+  return db.runTransaction(async (tx) => {
+    const [viewSnap, metaSnap] = await Promise.all([tx.get(catalogView), tx.get(catalogMeta)]);
+    if (!viewStale(viewSnap, metaSnap)) return { rebuilt: false, products: Object.keys(viewSnap.get('products') ?? {}).length };
+    const all = await tx.get(products);
+    const map = Object.fromEntries(all.docs.map((d) => [d.id, publicFields(d.data())]));
+    tx.set(catalogView, { version: metaSnap.exists ? metaSnap.get('version') : 0, updatedAt: FieldValue.serverTimestamp(), products: map });
+    const bytes = Buffer.byteLength(JSON.stringify(map));
+    if (bytes > VIEW_LIMIT_BYTES) console.warn(`[catalogo] la vista ocupa ${bytes} bytes: cerca del límite de 1 MiB`);
+    return { rebuilt: true, products: all.size, bytes };
+  });
+}
+
 function bumpCatalog(tx, metaSnap) {
   const next = (metaSnap.exists ? metaSnap.get('version') : 0) + 1;
   tx.set(catalogMeta, { version: next, updatedAt: FieldValue.serverTimestamp() });
@@ -125,7 +178,8 @@ export async function publishImage({ productId, buffer, name, channels, actor, f
   });
 
   const catalogVersion = await db.runTransaction(async (tx) => {
-    const [snap, metaSnap] = await Promise.all([tx.get(ref), tx.get(catalogMeta)]);
+    const [snap, metaSnap, viewSnap] = await Promise.all([tx.get(ref), tx.get(catalogMeta), tx.get(catalogView)]);
+    const allProducts = viewStale(viewSnap, metaSnap) ? (await tx.get(products)).docs : null;
     const seen = snap.exists ? snap.get('imageVersion') : 0;
     if (seen !== version - 1) {
       throw new HttpError(409, 'version_conflict', 'El producto cambió durante la publicación; reintenta');
@@ -133,7 +187,9 @@ export async function publishImage({ productId, buffer, name, channels, actor, f
     const data = {
       productId,
       imageVersion: version,
-      imageUrl: imageStore.publicUrl(imagePath),
+      // Sin URL en el catálogo: el almacén es privado y la app pide una URL firmada con App Check.
+      // Borra la URL directa que guardaban versiones anteriores.
+      imageUrl: FieldValue.delete(),
       imageStore: imageStore.provider,
       imagePath,
       imageSha256: img.sha256,
@@ -148,6 +204,8 @@ export async function publishImage({ productId, buffer, name, channels, actor, f
     if (channelsIn) data.channels = channelsIn;
     tx.set(ref, data, { merge: true });
     const cv = bumpCatalog(tx, metaSnap);
+    writeView(tx, { viewSnap, metaSnap, allProducts, productId, version: cv,
+      fields: publicFields({ ...(snap.exists ? snap.data() : {}), ...data }) });
     auditEntry(tx, {
       action: snap.exists ? 'publish_image' : 'create_product',
       productId,
@@ -181,14 +239,18 @@ export async function updateProduct({ productId, name, channels, status, actor }
 
   const ref = products.doc(productId);
   const catalogVersion = await db.runTransaction(async (tx) => {
-    const [snap, metaSnap] = await Promise.all([tx.get(ref), tx.get(catalogMeta)]);
+    const [snap, metaSnap, viewSnap] = await Promise.all([tx.get(ref), tx.get(catalogMeta), tx.get(catalogView)]);
     if (!snap.exists) throw new HttpError(404, 'not_found', `No existe el producto ${productId}`);
+    const allProducts = viewStale(viewSnap, metaSnap) ? (await tx.get(products)).docs : null;
     const diff = Object.fromEntries(
       Object.entries(changes).filter(([k, v]) => JSON.stringify(snap.get(k)) !== JSON.stringify(v)),
     );
     if (!Object.keys(diff).length) return null;
-    tx.update(ref, { ...diff, updatedAt: FieldValue.serverTimestamp(), updatedBy: actor.name });
+    const stamp = FieldValue.serverTimestamp();
+    tx.update(ref, { ...diff, updatedAt: stamp, updatedBy: actor.name });
     const cv = bumpCatalog(tx, metaSnap);
+    writeView(tx, { viewSnap, metaSnap, allProducts, productId, version: cv,
+      fields: publicFields({ ...snap.data(), ...diff, updatedAt: stamp }) });
     const action = diff.status === 'retired' ? 'retire_product' : diff.status === 'active' ? 'reactivate_product' : 'update_product';
     auditEntry(tx, { action, productId, changes: diff, catalogVersion: cv, actor });
     return cv;
@@ -221,6 +283,6 @@ export async function listAudit({ productId, limit = 50 }) {
 }
 
 function serialize(snap) {
-  const d = snap.data();
+  const { imageUrl, ...d } = snap.data(); // la URL directa de versiones anteriores nunca sale del backend
   return { ...d, updatedAt: d.updatedAt?.toDate?.().toISOString() ?? null };
 }

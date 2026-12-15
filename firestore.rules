@@ -3,11 +3,23 @@ rules_version = '2';
 // Las apps solo leen el catálogo. Todo lo demás está cerrado.
 service cloud.firestore {
   match /databases/{database}/documents {
-    match /cardProducts/{productId} {
+    // Las apps leen el catálogo de una de dos formas, según CATALOG_MODE del backend:
+    //   document   → UN documento con todo el catálogo público (1 lectura por apertura)
+    //   collection → la colección de productos (1 lectura por producto)
+    // Las dos quedan legibles para poder cambiar de modo sin desplegar reglas.
+    match /catalogView/current {
       allow read: if true;   // arte de producto, sin datos de clientes
       allow write: if false;
     }
+    match /cardProducts/{productId} {
+      allow read: if true;
+      allow write: if false;
+    }
     // Catálogo del despliegue con imágenes en Azure (CATALOG_PREFIX=azure_)
+    match /azure_catalogView/current {
+      allow read: if true;
+      allow write: if false;
+    }
     match /azure_cardProducts/{productId} {
       allow read: if true;
       allow write: if false;
