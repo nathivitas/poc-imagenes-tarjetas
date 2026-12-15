@@ -4,4 +4,7 @@
          to allow setting breakpoints, to provide hot reload, etc.
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Solo en debug: permite el backend local por http (el emulador lo ve en http://10.0.2.2:3000).
+         La versión de producción usa solo https. -->
+    <application android:usesCleartextTraffic="true"/>
 </manifest>

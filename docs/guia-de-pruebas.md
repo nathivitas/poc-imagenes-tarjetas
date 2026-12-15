@@ -143,6 +143,7 @@ flowchart LR
 | Costo a 1.000 concurrentes* | ~US$ 3 al mes | ~US$ 0–2 al mes (solicitudes al backend) | ~US$ 25–51 al mes |
 | Retiro urgente | instantáneo | segundos; más si la app está en segundo plano | instantáneo |
 | App en segundo plano | se pone al día al volver | el tiempo real se pausa; la app vuelve a consultar al volver | se pone al día al volver |
+| **Después de abrir sin conexión** | **avisa en 0,12 s al volver la red** | **el aviso en vivo tarda minutos (>4 min medido)**; un retiro urgente puede no llegar | avisa al volver la red |
 | Sin conexión | caché de Firestore incluida | último catálogo guardado por la app (código propio) | caché de Firestore incluida |
 | Seguridad del catálogo | reglas de Firestore (solo lectura) | `/catalog` con App Check y límite por IP | reglas de Firestore |
 | Código en la app | mínimo | más: fetch, comparación, caché, reintentos | mínimo |
@@ -164,10 +165,13 @@ Lo que hay hoy es el **documento único de Firestore**. Comparado con Remote Con
 | Sin conexión | caché de Firestore incluida | solo el último catálogo, guardado por código propio |
 | Retirar una tarjeta con urgencia | instantáneo | segundos, y más si la app está en segundo plano |
 | De la confirmación en Firestore a la imagen nueva en pantalla | 0,13 s | 4,4 s |
+| Si la app abrió sin conexión y vuelve la red | avisa en **0,12 s** | el aviso en vivo **no volvió en 4 minutos** (el SDK espera cada vez más entre reintentos); solo se pone al día al reconectar, al volver a la pestaña o al reabrir |
 
 Medido con el backend en la Mac contra Firebase real (15 dic 2026). La publicación de ~1,5 s es la del backend solo con Firestore; con Remote Config suma el archivo de catálogo y la plantilla de Remote Config. En Container Apps la PoC publica siempre las dos cosas, y el aviso de Remote Config midió 0,1–3,3 s ([sección 7](#7-resultados-medidos)).
 
-**Conclusión:** Remote Config funciona, pero ahorra como mucho ~US$ 3 al mes a cambio de un aviso más lento, más código en la app y un punto débil en segundo plano. El documento único de Firestore sigue siendo la elección.
+> **⚠️ Punto débil de Remote Config: abrir sin conexión.** Si la app abre sin conexión, Firebase deja el aviso en vivo de Remote Config esperando entre reintentos cada vez más largos (y guarda esa espera entre aperturas). Al volver la red, el aviso en vivo **tardó más de 4 minutos** en volver en nuestra prueba; volver a suscribirse no lo acelera (probado y descartado). La app se pone al día al reconectar, al volver a la pestaña o al reabrir, **pero entre medio un retiro urgente de una tarjeta puede no llegar**. Con Firestore el cambio llegó en **0,12 s**. Es una razón más para quedarse con el **documento único de Firestore**.
+
+**Conclusión:** Remote Config funciona, pero ahorra como mucho ~US$ 3 al mes a cambio de un aviso más lento, más código en la app y dos puntos débiles: en segundo plano y después de abrir sin conexión. El documento único de Firestore sigue siendo la elección.
 
 ---
 

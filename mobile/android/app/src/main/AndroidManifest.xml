@@ -1,4 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Catálogo (Firestore), URL firmadas (backend) e imágenes (almacén) -->
+    <uses-permission android:name="android.permission.INTERNET"/>
     <application
         android:label="tarjetas_app"
         android:name="${applicationName}"

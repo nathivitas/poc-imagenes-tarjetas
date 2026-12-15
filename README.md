@@ -418,6 +418,7 @@ Por defecto las apps escuchan **un solo documento** con todo el catálogo públi
 | Costo a 1.000 concurrentes | ~US$ 3 al mes | ~US$ 0–2 al mes | ~US$ 25–51 al mes |
 | Latencia del aviso (medida en ACA) | ~0,1 s | 0,1–3,3 s | ~0,1 s |
 | App en segundo plano | se pone al día al volver | la señal se pausa; la app vuelve a consultar al volver | se pone al día al volver |
+| **Después de abrir sin conexión** | **avisa en 0,12 s al volver la red** | **el aviso en vivo tarda minutos (>4 min medido)**; un retiro urgente puede no llegar | avisa al volver la red |
 | Sin conexión | caché de Firestore | último catálogo guardado (código propio) | caché de Firestore |
 | Límite | 1 MiB por documento: unos 3.000 productos | Sin límite práctico | Sin límite práctico |
 | Apps | web y Flutter | solo web (Flutter usa el documento) | web y Flutter |
@@ -509,6 +510,9 @@ En esta PoC, Remote Config **solo lleva un número de versión**; no mueve nada.
 | Costo a 1.000 concurrentes | ~US$ 3 al mes | ~US$ 0–2 al mes (solicitudes al backend) |
 | Sin conexión | caché de Firestore incluida | solo el último catálogo, guardado por código propio |
 | Retirar una tarjeta con urgencia | instantáneo | segundos, y más si la app está en segundo plano |
+| Si la app abrió sin conexión y vuelve la red | avisa en **0,12 s** | el aviso en vivo **no volvió en 4 minutos** (el SDK espera cada vez más entre reintentos); solo se pone al día al reconectar, al volver a la pestaña o al reabrir |
+
+> **⚠️ Punto débil de Remote Config: abrir sin conexión.** Si la app abre sin conexión, Firebase deja el aviso en vivo de Remote Config esperando entre reintentos cada vez más largos (y guarda esa espera entre aperturas). Al volver la red, el aviso en vivo **tardó más de 4 minutos** en volver en nuestra prueba; volver a suscribirse no lo acelera (probado y descartado). La app se pone al día al reconectar, al volver a la pestaña o al reabrir, **pero entre medio un retiro urgente de una tarjeta puede no llegar**. Con Firestore el cambio llegó en **0,12 s**. Es una razón más para quedarse con el **documento único de Firestore**.
 
 **Dónde quedan las imágenes en el dispositivo:** igual en los dos escenarios. La app web guarda cada versión en **Cache Storage** (`card-images-v1`, con la ruta versionada como clave, sin URL), la muestra como `blob:` y borra las versiones que salen del catálogo; cada versión se descarga una vez por navegador. Solo cambia el **catálogo**: con Firestore queda en IndexedDB (`firestore/…/main`, lo maneja el SDK); con Remote Config, en localStorage (`catalog-file:catalog_version`, ~1 KB, lo maneja nuestro código). Un **service worker** (`web/sw.js`) guarda la página y el SDK, así que la app web abre sin conexión. La app Flutter guarda las imágenes en disco en iOS y Android (`card-images/` en la carpeta de soporte de la app) y en memoria en web. Detalle, diagrama y resultados de la prueba en la [guía de pruebas](docs/guia-de-pruebas.md#4-dónde-quedan-las-imágenes-y-el-catálogo-en-el-dispositivo).
 
