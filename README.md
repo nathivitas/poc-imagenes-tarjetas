@@ -496,6 +496,19 @@ En esta PoC, Remote Config **solo lleva un número de versión**; no mueve nada.
 
 **¿Conviene usar Remote Config para ahorrar?** No. Medido en Azure Container Apps, la señal llegó en 0,1–3,3 s (Firestore, ~0,1 s) y se pausa en pestañas en segundo plano. Además: con `CATALOG_MODE=document` Firestore cobra 1 lectura por apertura (~US$ 3 al mes a 1.000 concurrentes), sin las desventajas de Remote Config (se pausa en segundo plano, descarga el catálogo completo, sin caché sin conexión ni auditoría).
 
+**Comparación directa con lo que hay hoy** (backend en la Mac contra Firebase real; en Container Apps la señal midió 0,1–3,3 s):
+
+| | Firestore, documento único (hoy) | Remote Config + archivo |
+|---|---|---|
+| El aviso llega a la app | ~0,1 s | 0,4–3,5 s |
+| Publicación en el backend | ~1,5 s | ~3,3 s |
+| Lecturas de Firestore por la app | 1 por apertura | 0 |
+| Costo a 1.000 concurrentes | ~US$ 3 al mes | ~US$ 0–2 al mes (solicitudes al backend) |
+| Sin conexión | caché de Firestore incluida | solo el último catálogo, guardado por código propio |
+| Retirar una tarjeta con urgencia | instantáneo | segundos, y más si la app está en segundo plano |
+
+**Dónde quedan las imágenes en el dispositivo:** igual en los dos escenarios. La app web guarda cada versión en **Cache Storage** (`card-images-v1`, con la ruta versionada como clave, sin URL) y la muestra como `blob:`; cada versión se descarga una vez por navegador. Solo cambia el **catálogo**: con Firestore queda en IndexedDB (`firestore/…/main`, lo maneja el SDK); con Remote Config, en localStorage (`catalog-file:catalog_version`, ~1 KB, lo maneja nuestro código). La app Flutter (web) guarda las imágenes solo en memoria. Detalle, diagrama y resultados de la prueba en la [guía de pruebas](docs/guia-de-pruebas.md#4-dónde-quedan-las-imágenes-y-el-catálogo-en-el-dispositivo).
+
 **Con Firebase Storage y Firestore (escenario A1) o con Azure Blob y Firestore (H1)** es redundante: no tiene costo, no molesta y sirve como contador visible en la demo. Para apagarlo, `REMOTE_CONFIG_ENABLED=false` en `.env` (o como variable del Container App): el backend deja de publicar y el recuadro de la app se queda en el último número.
 
 ### Cobertura de los escenarios de la PoC

@@ -279,8 +279,19 @@ if (!useEmulators) {
       complete: () => {},
     });
     if (RC_MODE) {
-      $('conn').textContent = 'en vivo (Remote Config)';
-      $('conn').className = 'pill live';
+      // Remote Config no informa si hay conexión (Firestore sí): se usa el estado del navegador
+      const connState = () => {
+        $('conn').textContent = navigator.onLine ? 'en vivo (Remote Config)' : 'desde caché / sin conexión';
+        $('conn').className = `pill ${navigator.onLine ? 'live' : 'cache'}`;
+      };
+      connState();
+      window.addEventListener('offline', connState);
+      window.addEventListener('online', async () => {
+        connState();
+        await fetchAndActivate(rc).catch(() => {});
+        show();
+        if (current() > loadedVersion) await loadCatalogFile(current(), 'al volver la conexión');
+      });
       // El tiempo real de Remote Config puede pausarse con la pestaña o la app en segundo plano:
       // al volver, se consulta otra vez para no quedarse atrás.
       document.addEventListener('visibilitychange', async () => {

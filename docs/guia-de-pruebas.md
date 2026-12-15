@@ -13,10 +13,11 @@ En los tres casos: las imágenes viven aparte (privadas, versionadas, livianas),
 - [1. Enlaces](#1-enlaces)
 - [2. Los escenarios, con diagramas](#2-los-escenarios-con-diagramas)
 - [3. Pros y contras](#3-pros-y-contras)
-- [4. Paso a paso en Azure Container Apps](#4-paso-a-paso-en-azure-container-apps)
-- [5. Paso a paso desde el repositorio](#5-paso-a-paso-desde-el-repositorio)
-- [6. Resultados medidos](#6-resultados-medidos)
-- [7. Cambiar el modo por defecto](#7-cambiar-el-modo-por-defecto)
+- [4. Dónde quedan las imágenes y el catálogo en el dispositivo](#4-dónde-quedan-las-imágenes-y-el-catálogo-en-el-dispositivo)
+- [5. Paso a paso en Azure Container Apps](#5-paso-a-paso-en-azure-container-apps)
+- [6. Paso a paso desde el repositorio](#6-paso-a-paso-desde-el-repositorio)
+- [7. Resultados medidos](#7-resultados-medidos)
+- [8. Cambiar el modo por defecto](#8-cambiar-el-modo-por-defecto)
 
 ---
 
@@ -150,11 +151,87 @@ flowchart LR
 
 \* Solo el aviso y el catálogo; sin imágenes ni backend. Detalle en el [informe](resultados-poc.html).
 
+### Comparación directa con lo que hay hoy
+
+Lo que hay hoy es el **documento único de Firestore**. Comparado con Remote Config + archivo:
+
+| | Firestore, documento único | Remote Config + archivo |
+|---|---|---|
+| El aviso llega a la app | ~0,1 s | 0,4–3,5 s |
+| Publicación en el backend | ~1,5 s | ~3,3 s |
+| Lecturas de Firestore por la app | 1 por apertura | 0 |
+| Costo a 1.000 concurrentes | ~US$ 3 al mes | ~US$ 0–2 al mes (solicitudes al backend) |
+| Sin conexión | caché de Firestore incluida | solo el último catálogo, guardado por código propio |
+| Retirar una tarjeta con urgencia | instantáneo | segundos, y más si la app está en segundo plano |
+| De la confirmación en Firestore a la imagen nueva en pantalla | 0,13 s | 4,4 s |
+
+Medido con el backend en la Mac contra Firebase real (15 dic 2026). La publicación de ~1,5 s es la del backend solo con Firestore; con Remote Config suma el archivo de catálogo y la plantilla de Remote Config. En Container Apps la PoC publica siempre las dos cosas, y el aviso de Remote Config midió 0,1–3,3 s ([sección 7](#7-resultados-medidos)).
+
 **Conclusión:** Remote Config funciona, pero ahorra como mucho ~US$ 3 al mes a cambio de un aviso más lento, más código en la app y un punto débil en segundo plano. El documento único de Firestore sigue siendo la elección.
 
 ---
 
-## 4. Paso a paso en Azure Container Apps
+## 4. Dónde quedan las imágenes y el catálogo en el dispositivo
+
+**Las imágenes se guardan igual en los dos escenarios.** Lo único que cambia es dónde queda el **catálogo** (la lista de tarjetas con la versión de cada imagen).
+
+```mermaid
+flowchart TB
+  subgraph Nube
+    S[("Almacén privado<br/>cards/oro/v18-huella.webp")]
+    F[("Firestore<br/>catalogView/current")]
+    B["Backend<br/>/catalog?v=N · /images/url"]
+  end
+  subgraph Navegador["Navegador del usuario (mismo origen de la app)"]
+    CS["Cache Storage «card-images-v1»<br/>clave: /__card-images/ + ruta versionada<br/>una entrada por versión de imagen"]
+    IDB["IndexedDB «firestore/…/main»<br/>catálogo (modo documento)"]
+    LS["localStorage «catalog-file:catalog_version»<br/>último catálogo (modo remoteconfig, ~1 KB)"]
+    RCDB["IndexedDB «firebase_remote_config»<br/>último valor de la señal"]
+    M["Memoria de la pestaña<br/>blob: que ve la página"]
+  end
+  S -- "URL firmada 10 min" --> CS
+  F -- "documento" --> IDB
+  B -- "/catalog?v=N" --> LS
+  CS --> M
+```
+
+| Qué | Firestore, documento único | Remote Config + archivo |
+|---|---|---|
+| **Imágenes** (app web) | Cache Storage `card-images-v1`, una entrada por versión, con la ruta versionada como clave (`/__card-images/cards/tarjeta-oro/v18-….png`). No es una URL real: no sale del navegador | **Igual** |
+| Cómo se muestran | Como `blob:` creado desde esa caché; sin clic derecho ni arrastre | **Igual** |
+| **Catálogo** | IndexedDB `firestore/[DEFAULT]/<proyecto>/main`, lo maneja el SDK de Firestore (caché persistente) | localStorage `catalog-file:catalog_version` (en Azure, `catalog-file:azure_catalog_version`), ~1 KB, lo maneja nuestro código |
+| Señal de versión | IndexedDB `firebase_remote_config` (solo el número, se muestra en pantalla) | IndexedDB `firebase_remote_config`: es el aviso |
+| Copia en la caché HTTP del navegador | La descarga con la URL firmada puede quedar en la caché HTTP, con esa URL como clave; esa URL deja de servir a los 10 minutos | Igual, y además `/catalog?v=N`, que es inmutable: al recargar se sirve en 1 ms sin red |
+| Versiones viejas | Se quedan en Cache Storage (pendiente: borrar las que ya no están en el catálogo) | Igual |
+| Al cerrar la pestaña | Todo lo anterior se conserva; los `blob:` desaparecen | Igual |
+| **App Flutter (web, PoC)** | Imágenes solo en memoria: se vuelven a descargar al reabrir. En iOS y Android, pendiente: caché en disco | No aplica: Flutter usa siempre el documento |
+
+Ninguna de estas copias contiene una URL que funcione fuera de la app: la clave de Cache Storage es una ruta sin firma, y el catálogo (en IndexedDB o en localStorage) tampoco trae URL.
+
+### Resultados de la prueba en el navegador
+
+Medido el 15 dic 2026 con dos perfiles de navegador vacíos, uno por modo, contra Firebase real (backend local con App Check en monitoreo, para que el navegador automatizado pueda cargar imágenes).
+
+| Paso | Firestore, documento único | Remote Config + archivo |
+|---|---|---|
+| 1 · Primera apertura | 2 imágenes descargadas a Cache Storage (30 KB y 120 KB). Catálogo en IndexedDB `firestore/…/main`. Uso del sitio: 225 KB | 2 imágenes descargadas a Cache Storage (las mismas). Catálogo v60 en localStorage (1 KB). Sin base de Firestore. Uso: 188 KB |
+| 2 · Publicar Tarjeta Oro v16 | Se agrega v16 a Cache Storage (43 KB); v15 sigue ahí. **0,13 s** de la confirmación a la imagen en pantalla | Igual en Cache Storage; catálogo v61 en localStorage. Aviso, catálogo en 0,19 s, imagen: **4,4 s** de la confirmación a la imagen en pantalla |
+| 3 · Recargar | **0 descargas**: catálogo desde IndexedDB e imágenes desde Cache Storage | **0 descargas**: catálogo v61 en 1 ms (caché HTTP) e imágenes desde Cache Storage |
+| 4 · Sin conexión, sin recargar | Imágenes y catálogo siguen en pantalla; estado «desde caché / sin conexión» | Igual; estado «desde caché / sin conexión»* |
+| 4b · Publicar v18 sin conexión y reconectar | Firestore entrega el cambio solo; se descarga v18 | Nuestro código vuelve a consultar Remote Config al reconectar: «catálogo v63 descargado (al volver la conexión)» en 0,23 s y se descarga v18 |
+| 5 · Sin conexión y **recargar** | La página no abre (no hay service worker) | La página no abre (no hay service worker) |
+
+\* Remote Config no informa si hay conexión: la app usa el estado del navegador (`navigator.onLine`). Se agregó al hacer esta prueba; antes mostraba «en vivo» sin conexión.
+
+**Qué se concluye:**
+
+- Imágenes: mismo lugar, mismo tamaño y misma regla en los dos escenarios. Cada versión se descarga **una vez por navegador**.
+- Catálogo: Firestore lo guarda y lo sincroniza solo. Con Remote Config lo guarda y lo actualiza nuestro código (localStorage, reintento al volver a primer plano y al reconectar).
+- Abrir sin conexión **desde cero** no funciona en la app web en ningún escenario: hace falta un service worker (PWA) que guarde la página. Los datos ya están en el navegador. En las apps nativas no aplica, porque la app está instalada.
+
+---
+
+## 5. Paso a paso en Azure Container Apps
 
 Necesitas un navegador normal: los navegadores automatizados no obtienen el token de App Check y ven las tarjetas sin imagen (documento) o sin catálogo (Remote Config) y, para publicar, una cuenta con el rol `CardImages.Publish`.
 
@@ -192,11 +269,15 @@ Necesitas un navegador normal: los navegadores automatizados no obtienen el toke
 1. Cierra las dos apps, publica y vuelve a abrirlas.
 2. Las dos muestran la versión nueva al abrir: documento único desde Firestore; Remote Config con la consulta al abrir.
 
-### Prueba 6 · Sin conexión
+### Prueba 6 · Sin conexión, y dónde quedan las imágenes
 
-1. Con la app abierta, en DevTools → **Network** → **Offline**, recarga.
-2. Documento único: muestra el catálogo y las imágenes de la caché (**desde caché / sin conexión**).
-3. Remote Config: muestra el último catálogo guardado y las imágenes de la caché.
+1. Con las dos apps abiertas, abre DevTools → **Application**:
+   - **Cache Storage → card-images-v1**: una entrada por versión de imagen, en los dos escenarios.
+   - **IndexedDB → firestore/[DEFAULT]/…/main**: solo en documento único.
+   - **Local storage → catalog-file:catalog_version**: solo en Remote Config.
+2. DevTools → **Network** → **Offline** (sin recargar): las dos siguen mostrando todo y la píldora pasa a **desde caché / sin conexión**.
+3. Publica desde el portal (en otra ventana, con conexión) y vuelve a **No throttling**: documento único se pone al día solo; Remote Config muestra `catálogo vN descargado (al volver la conexión)`.
+4. Recargar sin conexión **no** abre la página en ningún escenario: la PoC web no tiene service worker (ver [sección 4](#4-dónde-quedan-las-imágenes-y-el-catálogo-en-el-dispositivo)).
 
 ### Prueba 7 · Ninguna URL usable
 
@@ -212,7 +293,7 @@ Repite las pruebas 1 a 7 con los enlaces de la columna **Azure** (franja azul). 
 
 ---
 
-## 5. Paso a paso desde el repositorio
+## 6. Paso a paso desde el repositorio
 
 Repositorio: <https://github.com/nathivitas/poc-imagenes-tarjetas>. Funciona en Windows (PowerShell) y macOS (Terminal); la instalación está en el [README](../README.md).
 
@@ -251,7 +332,7 @@ En macOS: `IMAGE_STORE=azure CATALOG_PREFIX=azure_ npm run check:images -- --url
 
 ---
 
-## 6. Resultados medidos
+## 7. Resultados medidos
 
 Medidos el 15 dic 2026 en **Azure Container Apps** (los dos despliegues), con un navegador sin ventana y las dos apps abiertas a la vez. Se publicó Tarjeta Oro y se retiró y reactivó Tarjeta Platinum varias veces.
 
@@ -272,7 +353,7 @@ En local (backend en la Mac, Firebase real) la descarga del catálogo tras la se
 - **Remote Config se pausa en pestañas en segundo plano.** Con varias pestañas abiertas, solo la visible recibió las señales; en las otras pasaron más de 2 minutos sin aviso. Al volver a la pestaña, la app consulta otra vez y se pone al día (`al volver a primer plano`). Con documento único no pasa: Firestore entrega el cambio al volver, sin código propio.
 - **La señal de Remote Config varía.** De 0,1 a 3,3 s en estas pruebas. El aviso de Firestore fue siempre inmediato.
 
-## 7. Cambiar el modo por defecto
+## 8. Cambiar el modo por defecto
 
 El modo por defecto de cada despliegue es la variable `CATALOG_MODE` (`document`, `remoteconfig` o `collection`). `?modo=` en el enlace lo cambia solo para esa pestaña.
 
