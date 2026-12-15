@@ -1,5 +1,5 @@
 // Registra el portal y la API en Entra ID (requiere `az login`). Idempotente; funciona en Windows.
-//   npm run setup:entra [-- --port 3000]
+//   npm run setup:entra [-- --port 3000] [-- --url https://mi-app.azurecontainerapps.io]
 // - App "poc-tarjetas-portal": SPA (portal) + API (Backend Canales) en un solo registro
 // - Scope delegado api://<appId>/access_as_user y app role CardImages.Publish
 // - Solo usuarios asignados pueden iniciar sesión; asigna el rol al usuario de az
@@ -11,7 +11,10 @@ const NAME = 'poc-tarjetas-portal';
 const ROLE = 'CardImages.Publish';
 const SCOPE = 'access_as_user';
 const port = process.argv.includes('--port') ? process.argv[process.argv.indexOf('--port') + 1] : '3000';
-const redirectUris = [`http://localhost:${port}/auth-redirect.html`];
+const arg = (name) => (process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : undefined);
+// --url agrega la URL publicada (p. ej. Azure Container Apps); las de localhost se conservan
+const base = arg('--url')?.replace(/\/+$/, '') ?? `http://localhost:${port}`;
+const redirectUris = [`${base}/auth-redirect.html`];
 
 const AZURE_CLI_APP_ID = '04b07795-8ddb-461a-bbee-02f9e1bf7b46';
 const q = (s) => encodeURIComponent(s);

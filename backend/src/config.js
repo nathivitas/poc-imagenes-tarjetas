@@ -38,6 +38,8 @@ export const config = {
 
   // firebase = Cloud Storage for Firebase (requiere Blaze) · azure = Azure Blob Storage
   imageStore: env.IMAGE_STORE ?? 'firebase',
+  // Prefijo de las colecciones de Firestore: cada despliegue (p. ej. azure_) tiene su propio catálogo
+  catalogPrefix: env.CATALOG_PREFIX ?? '',
   azure: {
     account: env.AZURE_STORAGE_ACCOUNT ?? '',
     container: env.AZURE_STORAGE_CONTAINER ?? 'card-images',

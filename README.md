@@ -177,6 +177,53 @@ npm run poc:emu        # seed + reglas + prueba E2E, automático
 
 En modo interactivo hacen falta dos ventanas de PowerShell: `npm run emulators` en una y `npm run start:emu` en la otra. La interfaz de los emuladores queda en http://localhost:4000.
 
+## 9. Publicar en Azure Container Apps
+
+Despliega el backend (con la app web y el portal) dos veces, con imágenes en almacenes distintos y **catálogos separados**, para comparar lado a lado:
+
+| Container App | Imágenes | Catálogo en Firestore | Color |
+|---|---|---|---|
+| `poc-tarjetas-firebase` | Cloud Storage for Firebase | `cardProducts` | naranja, etiqueta **FIREBASE** |
+| `poc-tarjetas-azure` | Azure Blob Storage | `azure_cardProducts` | azul, etiqueta **AZURE** |
+
+El portal y la app muestran la franja, la etiqueta y el catálogo de su despliegue, y el título de la pestaña empieza con `[AZURE]` o `[FIREBASE]`. Lo que se publica en un portal solo aparece en la app del mismo despliegue.
+
+**Requisitos:** los pasos 4 y 5 hechos (`az login` y `npx firebase login`), `service-account.json` en la carpeta y `setup:azure` ejecutado. No hace falta Docker: la imagen se compila en Azure.
+
+**Primera vez** (las reglas de Firestore permiten leer los dos catálogos):
+
+```powershell
+npx firebase deploy --only firestore:rules --project <project-id>
+npm run setup:cors
+$env:IMAGE_STORE="azure"; $env:CATALOG_PREFIX="azure_"; npm run seed; Remove-Item Env:IMAGE_STORE, Env:CATALOG_PREFIX
+```
+
+**Desplegar** (cada comando se puede repetir; tarda unos 5 minutos la primera vez):
+
+```powershell
+npm run deploy:aca -- --name poc-tarjetas-firebase --set IMAGE_STORE=firebase
+npm run deploy:aca -- --name poc-tarjetas-azure --set IMAGE_STORE=azure --set CATALOG_PREFIX=azure_
+```
+
+Al terminar, cada comando muestra las URL de la app y del portal (`https://<nombre>.<región>.azurecontainerapps.io`). El script:
+
+- crea una sola vez lo que comparten: Container Registry (`ACA_REGISTRY` en `.env`), Log Analytics, el entorno `cae-poc-tarjetas` y la identidad `id-poc-tarjetas`, con permiso para descargar la imagen y escribir en Blob Storage;
+- compila la imagen en el registro (`az acr build`); `--image <imagen>` reutiliza una ya compilada;
+- copia cada variable de `.env` como **variable de entorno** del Container App, aplica las de `--set` encima y guarda `service-account.json` como **secreto** (`FIREBASE_SERVICE_ACCOUNT_JSON`);
+- agrega la URL al registro de Entra ID (`setup:entra -- --url`) y el dominio a App Check (`setup:appcheck -- --domain`).
+
+Si vuelves a desplegar, solo cambia la imagen: **las variables que cambiaste en Azure se conservan**. Para volver a copiar `.env`, agrega `--sync-env`.
+
+**Cambiar una variable en caliente** (crea una revisión nueva en segundos, sin compilar):
+
+```powershell
+az containerapp update -g rg-poc-tarjetas -n poc-tarjetas-azure --set-env-vars MAX_IMAGE_BYTES=800000
+```
+
+O en el portal de Azure: Container App → **Contenedores** → **Variables de entorno** → Guardar. Si cambias `IMAGE_STORE` en un despliegue, cambia también `CATALOG_PREFIX` para no mezclar catálogos.
+
+Por defecto escala a cero cuando nadie lo usa (`--min-replicas 0`): el primer acceso después de un rato tarda unos segundos. Con `--min-replicas 1` queda siempre encendido.
+
 ---
 
 ## Si quien ejecuta es otra persona
@@ -229,7 +276,9 @@ Con `service-account.json` y `.env` copiados, la otra persona solo necesita el a
 | `mobile/` | App Flutter (web, Android, iOS) con el mismo listener, caché y App Check |
 | `docs/` | Informe de resultados de la PoC (HTML y PDF) |
 | `firestore.rules`, `storage.rules` | Los clientes solo leen el catálogo; solo el backend escribe |
-| `backend/scripts/` | Configuración (`setup-*`), `seed`, `publish`, `check-rules`, `e2e`, `migrate-images`, `mobile-config` |
+| `backend/scripts/` | Configuración (`setup-*`), `seed`, `publish`, `check-rules`, `e2e`, `migrate-images`, `mobile-config`, `deploy-aca` |
+| `Dockerfile` | Imagen del backend para Azure Container Apps (sin `.env` ni credenciales) |
+| `web/deploy-badge.js` | Franja y etiqueta del despliegue (Azure o Firebase) en el portal y la app |
 
 ### API del Backend Canales
 
@@ -263,6 +312,8 @@ Ver `.env.example`. Las principales:
 - `AUTH_MODE=entra`, `ENTRA_TENANT_ID` y `ENTRA_CLIENT_ID`: inicio de sesión del portal.
 - `GOOGLE_APPLICATION_CREDENTIALS=./service-account.json`: clave del backend.
 - `IMAGE_PUBLIC_BASE_URL`: vacía hoy. Con Front Door, se pone su URL y no cambia el código.
+- `CATALOG_PREFIX`: prefijo de las colecciones del catálogo (`azure_` en el despliegue de Azure). Vacío = `cardProducts`.
+- `FIREBASE_SERVICE_ACCOUNT_JSON`: el contenido de `service-account.json`, en lugar del archivo. Es como lo recibe el Container App (como secreto).
 
 ### Seguridad de la PoC
 

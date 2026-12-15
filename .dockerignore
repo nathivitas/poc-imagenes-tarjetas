@@ -1,0 +1,6 @@
+# Solo entra lo que copia el Dockerfile; nunca secretos
+*
+!package.json
+!package-lock.json
+!backend/src/**
+!web/**

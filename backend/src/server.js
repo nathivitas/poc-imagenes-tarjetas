@@ -70,6 +70,10 @@ app.get('/firebase-config.js', (_req, res) => {
     `export const emulators = { firestore: ['127.0.0.1', 8080] };\n` +
     `export const appCheckSiteKey = ${JSON.stringify(process.env.APP_CHECK_SITE_KEY ?? '')};\n` +
     `export const authMode = ${JSON.stringify(config.authMode)};\n` +
+    // Qué despliegue es: almacén de imágenes y colección del catálogo que escuchan las apps
+    `export const imageStore = ${JSON.stringify(config.imageStore)};\n` +
+    `export const catalogCollection = ${JSON.stringify(`${config.catalogPrefix}cardProducts`)};\n` +
+    `export const remoteConfigParam = ${JSON.stringify(`${config.catalogPrefix}catalog_version`)};\n` +
     // Datos públicos para MSAL (no son secretos)
     `export const entra = ${JSON.stringify({
       clientId: config.entra.clientId,

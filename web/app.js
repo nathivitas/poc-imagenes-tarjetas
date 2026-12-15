@@ -4,7 +4,7 @@ import {
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
   connectFirestoreEmulator, collection, onSnapshot,
 } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
-import { firebaseConfig, useEmulators, emulators, appCheckSiteKey } from '/firebase-config.js';
+import { firebaseConfig, useEmulators, emulators, appCheckSiteKey, catalogCollection, remoteConfigParam } from '/firebase-config.js';
 
 const app = initializeApp(firebaseConfig);
 
@@ -101,7 +101,7 @@ function render(changedIds = new Set()) {
 
 // ---------- listener del catálogo (el "push") ----------
 let first = true;
-onSnapshot(collection(db, 'cardProducts'), { includeMetadataChanges: true }, (snap) => {
+onSnapshot(collection(db, catalogCollection), { includeMetadataChanges: true }, (snap) => {
   const conn = $('conn');
   conn.textContent = snap.metadata.fromCache ? 'desde caché / sin conexión' : 'en vivo';
   conn.className = `pill ${snap.metadata.fromCache ? 'cache' : 'live'}`;
@@ -143,7 +143,7 @@ if (!useEmulators) {
       await import('https://www.gstatic.com/firebasejs/13.5.1/firebase-remote-config.js');
     const rc = getRemoteConfig(app);
     rc.settings.minimumFetchIntervalMillis = 60 * 60 * 1000;
-    const show = () => { $('s-rc').textContent = `catalog_version ${getValue(rc, 'catalog_version').asString() || '—'}`; };
+    const show = () => { $('s-rc').textContent = `${remoteConfigParam} ${getValue(rc, remoteConfigParam).asString() || '—'}`; };
     await fetchAndActivate(rc); // fetch al iniciar: cubre lo publicado mientras la página estaba cerrada
     show();
     onConfigUpdate(rc, {

@@ -24,3 +24,10 @@ dd.ok { color:var(--ok); } dd.bad { color:#cf222e; }
 dt { font-size:12px; color:var(--muted); } dd { margin:2px 0 0; font-weight:600; font-variant-numeric:tabular-nums; }
 .log { list-style:none; margin:0; padding:0; max-height:55vh; overflow:auto; font:12px/1.5 ui-monospace, Menlo, monospace; }
 .log li { padding:6px 0; border-top:1px solid var(--line); } .log time { color:var(--muted); margin-right:6px; }
+
+/* Despliegue (deploy-badge.js): azul = Azure, naranja = Firebase */
+body.store-azure { --store:#0078d4; --store-bg:#eaf3fc; }
+body.store-firebase { --store:#e8710a; --store-bg:#fff4e5; }
+body[class*="store-"] header { border-top:8px solid var(--store); background:var(--store-bg); }
+.store-badge { display:inline-flex; align-items:center; gap:8px; margin-bottom:8px; font-size:12px; color:var(--muted); }
+.store-badge b { background:var(--store, #5d6672); color:#fff; padding:3px 10px; border-radius:4px; letter-spacing:.08em; font-size:12px; }

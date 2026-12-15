@@ -7,9 +7,9 @@ import { imageStore } from './imageStore.js';
 import { HttpError } from './errors.js';
 import { publishCatalogVersion } from './remoteConfig.js';
 
-const products = db.collection('cardProducts');
-const audit = db.collection('auditLog');
-const catalogMeta = db.doc('catalogMeta/state');
+const products = db.collection(`${config.catalogPrefix}cardProducts`);
+const audit = db.collection(`${config.catalogPrefix}auditLog`);
+const catalogMeta = db.doc(`${config.catalogPrefix}catalogMeta/state`);
 
 const PRODUCT_ID = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
 

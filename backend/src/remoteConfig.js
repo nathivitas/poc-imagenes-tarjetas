@@ -1,7 +1,8 @@
 import { remoteConfig } from './firebase.js';
 import { config } from './config.js';
 
-const PARAM = 'catalog_version';
+// Un parámetro por catálogo: catalog_version (Firebase) o azure_catalog_version (Azure)
+export const PARAM = `${config.catalogPrefix}catalog_version`;
 
 /**
  * Publica la versión del catálogo en Remote Config (señal en tiempo real).

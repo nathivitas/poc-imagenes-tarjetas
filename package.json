@@ -24,7 +24,8 @@
     "setup:appcheck": "node backend/scripts/setup-appcheck.js",
     "mobile:config": "node backend/scripts/mobile-config.js",
     "migrate:images": "node --env-file=.env backend/scripts/migrate-images.js",
-    "setup:cors": "node backend/scripts/setup-cors.js"
+    "setup:cors": "node backend/scripts/setup-cors.js",
+    "deploy:aca": "node backend/scripts/deploy-aca.js"
   },
   "dependencies": {
     "@azure/identity": "^4.14.1",

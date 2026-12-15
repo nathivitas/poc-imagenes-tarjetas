@@ -7,6 +7,11 @@ service cloud.firestore {
       allow read: if true;   // arte de producto, sin datos de clientes
       allow write: if false;
     }
+    // Catálogo del despliegue con imágenes en Azure (CATALOG_PREFIX=azure_)
+    match /azure_cardProducts/{productId} {
+      allow read: if true;
+      allow write: if false;
+    }
     // auditLog, catalogMeta y cualquier otra colección: sin acceso desde clientes
     match /{document=**} {
       allow read, write: if false;
