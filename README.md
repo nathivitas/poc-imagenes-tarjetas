@@ -359,7 +359,9 @@ Con `service-account.json` y `.env` copiados, la otra persona solo necesita el a
 | `backend/src/remoteConfig.js` | Publica `catalog_version` en Remote Config |
 | `web/admin.html` | Portal de publicación, con inicio de sesión MSAL |
 | `web/card-design.js` | Diseños de tarjeta de prueba (paletas y estilos); lo usan el portal y `publish --demo` |
-| `web/index.html` | App cliente: listener de Firestore (un documento o la colección, según `CATALOG_MODE`) y caché persistente |
+| `web/index.html` | App cliente: listener de Firestore (un documento o la colección, según `CATALOG_MODE`) o Remote Config, y caché persistente |
+| `web/sw.js` | Service worker: guarda la página y el SDK para abrir sin conexión; nunca imágenes ni URL |
+| `mobile/lib/image_disk_cache*.dart` | Caché de imágenes en disco de Flutter (iOS y Android; en web, vacía). Pruebas: `cd mobile && flutter test` |
 | `mobile/` | App Flutter (web, Android, iOS) con el mismo listener, caché y App Check |
 | `docs/` | Informe de resultados de la PoC (HTML y PDF) |
 | `firestore.rules`, `storage.rules` | Los clientes solo leen el catálogo; solo el backend escribe |
@@ -449,9 +451,10 @@ Ver `.env.example`. Las principales:
 - **Solo la app oficial pide URL.** `/images/url` exige App Check, entrega solo la versión vigente de productos activos (no sirve para ver arte sin publicar) y limita por IP.
 - **Sin URL en la página.** La app web muestra la imagen como `blob:` y la app Flutter la dibuja en un canvas: no hay dirección que copiar. Quien abra DevTools puede ver una URL firmada, pero caduca a los 10 minutos.
 - **Sin URL en el portal.** El listado del portal no trae URL; cada miniatura llega como bytes desde el backend, con la sesión de Entra ID, y se muestra como `blob:`. Ninguna URL del almacén, ni firmada, llega al navegador del portal.
+- **El service worker no guarda URL.** `web/sw.js` guarda solo la página y el SDK de Firebase para abrir sin conexión. `/images/url`, `/catalog`, `/api/…`, el portal y las URL firmadas del almacén van siempre a la red. `check:images` lo revisa.
 - **Sin URL en el catálogo.** Firestore guarda solo la ruta versionada de cada imagen, que sin firma no abre nada.
-- **Se verifica con un comando.** `npm run check:images -- --url <app>` prueba contra el proyecto real que ninguna imagen se pueda ver ni encontrar por fuera de la app: enlace directo, listado del almacén, firma alterada, de otra imagen, alargada o caducada, URL o catálogo sin App Check o con un token falso, portal sin sesión, URL en el catálogo (documento, colección y archivo) y nombres del almacén en las páginas (22 verificaciones con Firebase, 21 con Azure; ~25 s). Para el despliegue de Azure, con `IMAGE_STORE=azure` y `CATALOG_PREFIX=azure_`.
-- **Caché intacta.** La app guarda cada versión con su ruta como clave (Cache Storage en web, memoria en Flutter), y el backend reutiliza cada URL mientras le quede la mitad de su vida: cada versión se descarga una vez por dispositivo.
+- **Se verifica con un comando.** `npm run check:images -- --url <app>` prueba contra el proyecto real que ninguna imagen se pueda ver ni encontrar por fuera de la app: enlace directo, listado del almacén, firma alterada, de otra imagen, alargada o caducada, URL o catálogo sin App Check o con un token falso, portal sin sesión, URL en el catálogo (documento, colección y archivo) y nombres del almacén en las páginas (23 verificaciones con Firebase, 22 con Azure; ~25 s). Para el despliegue de Azure, con `IMAGE_STORE=azure` y `CATALOG_PREFIX=azure_`.
+- **Caché intacta.** La app guarda cada versión con su ruta como clave (Cache Storage en web; disco en Flutter para iOS y Android, memoria en Flutter web) y borra las que salen del catálogo, y el backend reutiliza cada URL mientras le quede la mitad de su vida: cada versión se descarga una vez por dispositivo.
 - **Nombres no adivinables**: cada archivo se llama `v<N>-<huella>.<ext>`, con 32 caracteres hexadecimales (128 bits) del SHA-256 de la imagen. Conocer el producto y la versión no basta para deducir la URL; `test:e2e` lo verifica. Así no se puede ver el arte de una tarjeta antes de que el catálogo la publique.
 - Si hay imágenes publicadas con el esquema antiguo (`vN.ext`), `npm run migrate:images` las vuelve a publicar como una versión nueva con nombre no adivinable. El mismo comando mueve las imágenes vigentes entre Azure y Firebase cuando cambia `IMAGE_STORE`. Las apps reciben el cambio en vivo. Los archivos antiguos no se borran.
 - **Escenario ideal (más caro): Front Door Premium con WAF y Private Link.** El almacenamiento queda sin acceso desde Internet y solo Front Door lo lee. En Front Door se ponen reglas: limitar por origen o por cabecera, frenar bots y limitar la cantidad de solicitudes. Mantiene la caché y la CDN, pero cuesta unos US$ 330 al mes de base. Con Azure Blob usa Private Link; con Firebase, Front Door va delante de un balanceador de Google Cloud con Cloud CDN y Cloud Armor (Private Link no llega a Google Cloud). Detalle en el informe, sección *Escenario ideal*.
@@ -507,7 +510,7 @@ En esta PoC, Remote Config **solo lleva un número de versión**; no mueve nada.
 | Sin conexión | caché de Firestore incluida | solo el último catálogo, guardado por código propio |
 | Retirar una tarjeta con urgencia | instantáneo | segundos, y más si la app está en segundo plano |
 
-**Dónde quedan las imágenes en el dispositivo:** igual en los dos escenarios. La app web guarda cada versión en **Cache Storage** (`card-images-v1`, con la ruta versionada como clave, sin URL) y la muestra como `blob:`; cada versión se descarga una vez por navegador. Solo cambia el **catálogo**: con Firestore queda en IndexedDB (`firestore/…/main`, lo maneja el SDK); con Remote Config, en localStorage (`catalog-file:catalog_version`, ~1 KB, lo maneja nuestro código). La app Flutter (web) guarda las imágenes solo en memoria. Detalle, diagrama y resultados de la prueba en la [guía de pruebas](docs/guia-de-pruebas.md#4-dónde-quedan-las-imágenes-y-el-catálogo-en-el-dispositivo).
+**Dónde quedan las imágenes en el dispositivo:** igual en los dos escenarios. La app web guarda cada versión en **Cache Storage** (`card-images-v1`, con la ruta versionada como clave, sin URL), la muestra como `blob:` y borra las versiones que salen del catálogo; cada versión se descarga una vez por navegador. Solo cambia el **catálogo**: con Firestore queda en IndexedDB (`firestore/…/main`, lo maneja el SDK); con Remote Config, en localStorage (`catalog-file:catalog_version`, ~1 KB, lo maneja nuestro código). Un **service worker** (`web/sw.js`) guarda la página y el SDK, así que la app web abre sin conexión. La app Flutter guarda las imágenes en disco en iOS y Android (`card-images/` en la carpeta de soporte de la app) y en memoria en web. Detalle, diagrama y resultados de la prueba en la [guía de pruebas](docs/guia-de-pruebas.md#4-dónde-quedan-las-imágenes-y-el-catálogo-en-el-dispositivo).
 
 **Con Firebase Storage y Firestore (escenario A1) o con Azure Blob y Firestore (H1)** es redundante: no tiene costo, no molesta y sirve como contador visible en la demo. Para apagarlo, `REMOTE_CONFIG_ENABLED=false` en `.env` (o como variable del Container App): el backend deja de publicar y el recuadro de la app se queda en el último número.
 
@@ -519,7 +522,7 @@ En esta PoC, Remote Config **solo lleva un número de versión**; no mueve nada.
 | 2 | Paso de v1 a v2 | `test:e2e`: la URL es versionada y la app solo descarga si cambia `imageVersion` |
 | 3 | Retirar un producto | `test:e2e`: desaparece en vivo y el archivo sigue en el storage |
 | 4 | Publicar con la app cerrada | Manual: cerrar la pestaña, publicar y reabrir |
-| 5 | Sin conexión | Manual: DevTools → Network → Offline y recargar |
+| 5 | Sin conexión | Manual: DevTools → Network → Offline y recargar (abre gracias al service worker). Resultados en la [guía de pruebas](docs/guia-de-pruebas.md#4-dónde-quedan-las-imágenes-y-el-catálogo-en-el-dispositivo) |
 | 6 | Escribir desde un cliente | `check:rules` |
 | 7 | Solicitud sin App Check | `check:rules` y `test:e2e` usan el SDK desde Node, sin App Check: aparecen como **no verificadas** en las métricas. La app web aparece como verificada |
 | 8 | La web refleja el cambio | La demo: app web y app Flutter |

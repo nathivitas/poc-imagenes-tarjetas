@@ -1,7 +1,8 @@
 // App Flutter de la PoC (Canales Digitales): mismo catálogo y mismas URLs que la app web.
 // - Listener de Firestore: la imagen cambia en vivo, sin polling
 // - Imágenes en un almacén privado: el backend entrega una URL firmada que caduca (con App Check)
-// - Caché en memoria por ruta versionada: cada versión se descarga una sola vez por sesión
+// - Caché por ruta versionada: en disco en iOS, Android y escritorio (abre sin conexión con las imágenes
+//   que ya tenía); en web, en memoria. Las versiones que salen del catálogo se borran
 // - App Check (reCAPTCHA Enterprise en web)
 //
 // Ejecutar:  flutter run -d web-server --web-port 5050 --dart-define-from-file=config.json
@@ -15,6 +16,8 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
+
+import 'image_disk_cache.dart';
 
 const _cfg = (
   apiKey: String.fromEnvironment('FIREBASE_WEB_API_KEY'),
@@ -35,7 +38,15 @@ const _cfg = (
 /// si dos widgets piden la misma imagen, se descarga una sola vez.
 final _images = <String, Future<Uint8List>>{};
 
+/// Cuántas imágenes se bajaron de la red y cuántas salieron del disco (se muestran en pantalla).
+final imageStats = ValueNotifier<({int network, int disk})>((network: 0, disk: 0));
+
 Future<Uint8List> _loadImage(CatalogCard card) => _images.putIfAbsent(card.imagePath, () async {
+      final cached = await readCachedImage(card.imagePath);
+      if (cached != null) {
+        imageStats.value = (network: imageStats.value.network, disk: imageStats.value.disk + 1);
+        return cached;
+      }
       String? token;
       if (kIsWeb && _cfg.appCheckKey.isNotEmpty) {
         token = await FirebaseAppCheck.instance.getToken().catchError((Object _) => null);
@@ -47,6 +58,8 @@ Future<Uint8List> _loadImage(CatalogCard card) => _images.putIfAbsent(card.image
       final url = (jsonDecode(res.body) as Map<String, dynamic>)['url'] as String;
       final img = await http.get(Uri.parse(url));
       if (img.statusCode != 200) throw Exception('imagen: HTTP ${img.statusCode}');
+      await writeCachedImage(card.imagePath, img.bodyBytes);
+      imageStats.value = (network: imageStats.value.network + 1, disk: imageStats.value.disk);
       return img.bodyBytes;
     }).catchError((Object e) {
       _images.remove(card.imagePath); // permite reintentar
@@ -179,6 +192,17 @@ class _CatalogScreenState extends State<CatalogScreen> {
   }
 
   /// [raw]: productId → datos del producto; null mientras la caché está vacía en la primera apertura.
+  Timer? _pruneTimer;
+  void _pruneImages() {
+    _pruneTimer?.cancel();
+    _pruneTimer = Timer(const Duration(seconds: 2), () async {
+      final keep = {for (final c in _cards.values) c.imagePath};
+      _images.removeWhere((path, _) => !keep.contains(path));
+      final removed = await pruneCachedImages(keep);
+      if (removed > 0 && mounted) _addLog('caché de imágenes: $removed ${removed == 1 ? 'versión vieja borrada' : 'versiones viejas borradas'} del disco');
+    });
+  }
+
   void _onCatalog(Map<String, dynamic>? raw, bool fromCache) {
     final now = DateTime.now();
     setState(() {
@@ -211,6 +235,9 @@ class _CatalogScreenState extends State<CatalogScreen> {
           if (mounted) setState(() => _flash.remove(c.id));
         });
       }
+      // Con un catálogo recién llegado del servidor se borran las versiones viejas (memoria y disco).
+      // Con uno de la caché no: podría no conocer la versión nueva.
+      if (!fromCache) _pruneImages();
       if (_first) {
         final how = _cfg.catalogMode == 'collection' ? 'colección ${_cfg.catalogCollection}' : '1 documento';
         _addLog('catálogo inicial: ${_cards.length} productos · $how · ${fromCache ? 'caché' : 'servidor'}', setStateToo: false);
@@ -366,6 +393,15 @@ class _EventPanel extends StatelessWidget {
         Row(children: [
           stat('App Check', ValueListenableBuilder(valueListenable: appCheckStatus, builder: (_, v, _) => Text(v))),
           stat('Cliente', const Text('Flutter')),
+        ]),
+        Row(children: [
+          stat(
+            imageDiskCacheAvailable ? 'Imágenes: red · disco' : 'Imágenes descargadas',
+            ValueListenableBuilder(
+              valueListenable: imageStats,
+              builder: (_, v, _) => Text(imageDiskCacheAvailable ? '${v.network} · ${v.disk}' : '${v.network}'),
+            ),
+          ),
         ]),
         const Divider(),
         Expanded(

@@ -87,7 +87,7 @@ if (o.url) {
   check(await status(`${base}/api/cards/${p.productId}/image`) === 401, 'miniatura del portal sin sesión → 401');
   const emu = await status(`${base}/emulator-images/${p.imagePath}`);
   check(emu === 404 || base.includes('localhost'), 'la ruta de imágenes del emulador no existe', `HTTP ${emu}`);
-  for (const page of ['/', '/admin.html', '/app.js', '/admin.js', '/firebase-config.js']) {
+  for (const page of ['/', '/admin.html', '/app.js', '/admin.js', '/firebase-config.js', '/sw.js']) {
     const text = await fetch(`${base}${page}`).then((r) => r.text()).catch(() => '');
     check(text && !STORE_HOSTS.test(text), `${page} no nombra el almacén ni trae firmas`);
   }

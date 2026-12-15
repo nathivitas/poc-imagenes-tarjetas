@@ -9,6 +9,12 @@ import { catalogMode, URL_NAME } from '/catalog-mode.js';
 
 const app = initializeApp(firebaseConfig);
 
+// Service worker: guarda la página y el SDK para abrir sin conexión desde cero (ver sw.js).
+// No guarda imágenes ni URL firmadas: las imágenes viven en card-images-v1, sin URL.
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js').catch((err) => console.warn('service worker:', err.message));
+}
+
 // App Check: antes de usar Firestore, para que cada solicitud lleve el token que prueba que
 // viene de esta app (reCAPTCHA Enterprise, invisible para el usuario).
 const acStatus = (text, cls = '') => {
@@ -135,6 +141,23 @@ async function imageBlob(p) {
   return blob;
 }
 
+// Borra de la caché las versiones que ya no están en el catálogo (solo con un catálogo recién
+// llegado del servidor: uno viejo de la caché podría no conocer la versión nueva y borrarla).
+let pruneTimer = null;
+function pruneImageCache() {
+  clearTimeout(pruneTimer);
+  pruneTimer = setTimeout(async () => {
+    const cache = await imageCache;
+    if (!cache) return;
+    const keep = new Set([...products.values()].filter((p) => p.imagePath).map((p) => `/__card-images/${p.imagePath}`));
+    let removed = 0;
+    for (const req of await cache.keys()) {
+      if (!keep.has(new URL(req.url).pathname) && await cache.delete(req)) removed++;
+    }
+    if (removed) log(`caché de imágenes: ${removed} ${removed === 1 ? 'versión vieja borrada' : 'versiones viejas borradas'} · quedan ${keep.size}`);
+  }, 2000);
+}
+
 async function showImage(img, p) {
   try {
     const blob = await imageBlob(p);
@@ -184,6 +207,7 @@ function onCatalog(next, metadata) {
     else if (prev.imageVersion !== p.imageVersion) what = `imagen v${prev.imageVersion} → v${p.imageVersion}`;
     log(`${id}: ${what}${lag !== null ? ` · ${lag} ms` : ''}`);
   }
+  if (!metadata.fromCache) pruneImageCache();
   if (!changed.size && !first) return;
   if (first) {
     const how = catalogMode === 'collection' ? `colección ${catalogCollection}`
@@ -258,9 +282,22 @@ if (!useEmulators) {
     rc.settings.minimumFetchIntervalMillis = RC_MODE ? 0 : 60 * 60 * 1000;
     const current = () => getValue(rc, remoteConfigParam).asNumber();
     const show = () => { $('s-rc').textContent = `${remoteConfigParam} ${getValue(rc, remoteConfigParam).asString() || '—'}`; };
-    await fetchAndActivate(rc); // fetch al iniciar: cubre lo publicado mientras la página estaba cerrada
+    // Fetch al iniciar: cubre lo publicado mientras la página estaba cerrada. Si falla (por ejemplo,
+    // la app abrió sin conexión gracias al service worker) se sigue igual: el listener y los
+    // manejadores de abajo se ponen al día cuando vuelva la conexión.
+    let fetched = true;
+    await fetchAndActivate(rc).catch((err) => { fetched = false; log(`Remote Config: ${err.code ?? err.message}`); });
     show();
-    if (RC_MODE) await loadCatalogFile(current(), 'al abrir');
+    // Sin conexión no se intenta: se queda el último catálogo guardado
+    const catchUp = async (why) => {
+      if (!navigator.onLine) return;
+      await fetchAndActivate(rc).then(() => { fetched = true; }).catch(() => {});
+      show();
+      if (fetched && current() > loadedVersion) await loadCatalogFile(current(), why);
+      else if (!fetched) await loadCatalogFile('latest', `${why}, sin Remote Config`);
+    };
+    if (RC_MODE && fetched) await loadCatalogFile(current(), 'al abrir');
+    else if (RC_MODE && navigator.onLine) await loadCatalogFile('latest', 'al abrir, sin Remote Config');
     let signalAt = 0;
     onConfigUpdate(rc, {
       next: async (update) => {
@@ -286,19 +323,14 @@ if (!useEmulators) {
       };
       connState();
       window.addEventListener('offline', connState);
-      window.addEventListener('online', async () => {
-        connState();
-        await fetchAndActivate(rc).catch(() => {});
-        show();
-        if (current() > loadedVersion) await loadCatalogFile(current(), 'al volver la conexión');
-      });
+      // Al volver la conexión se consulta enseguida. Si la app abrió sin conexión, el canal en tiempo
+      // real de Remote Config queda en espera de reintentos (cada vez más espaciados, guardados por
+      // el SDK) y tarda minutos en volver: mientras tanto se cubre al volver a primer plano.
+      window.addEventListener('online', () => { connState(); catchUp('al volver la conexión'); });
       // El tiempo real de Remote Config puede pausarse con la pestaña o la app en segundo plano:
       // al volver, se consulta otra vez para no quedarse atrás.
       document.addEventListener('visibilitychange', async () => {
-        if (document.visibilityState !== 'visible') return;
-        await fetchAndActivate(rc).catch(() => {});
-        show();
-        if (current() > loadedVersion) await loadCatalogFile(current(), 'al volver a primer plano');
+        if (document.visibilityState === 'visible') await catchUp('al volver a primer plano');
       });
     }
   } catch (err) {

@@ -173,7 +173,7 @@ Medido con el backend en la Mac contra Firebase real (15 dic 2026). La publicaci
 
 ## 4. Dónde quedan las imágenes y el catálogo en el dispositivo
 
-**Las imágenes se guardan igual en los dos escenarios.** Lo único que cambia es dónde queda el **catálogo** (la lista de tarjetas con la versión de cada imagen).
+**Las imágenes se guardan igual en los dos escenarios.** Lo único que cambia es dónde queda el **catálogo** (la lista de tarjetas con la versión de cada imagen). La página en sí la guarda un **service worker**, así que la app web abre sin conexión.
 
 ```mermaid
 flowchart TB
@@ -181,15 +181,21 @@ flowchart TB
     S[("Almacén privado<br/>cards/oro/v18-huella.webp")]
     F[("Firestore<br/>catalogView/current")]
     B["Backend<br/>/catalog?v=N · /images/url"]
+    H["Página y SDK de Firebase<br/>index.html, app.js, gstatic"]
   end
   subgraph Navegador["Navegador del usuario (mismo origen de la app)"]
-    CS["Cache Storage «card-images-v1»<br/>clave: /__card-images/ + ruta versionada<br/>una entrada por versión de imagen"]
+    SW["Cache Storage «app-shell-v1»<br/>service worker: página + SDK<br/>nunca imágenes ni URL"]
+    CS["Cache Storage «card-images-v1»<br/>clave: /__card-images/ + ruta versionada<br/>solo las versiones del catálogo vigente"]
     IDB["IndexedDB «firestore/…/main»<br/>catálogo (modo documento)"]
     LS["localStorage «catalog-file:catalog_version»<br/>último catálogo (modo remoteconfig, ~1 KB)"]
-    RCDB["IndexedDB «firebase_remote_config»<br/>último valor de la señal"]
     M["Memoria de la pestaña<br/>blob: que ve la página"]
   end
+  subgraph Movil["iOS y Android (Flutter)"]
+    D["Carpeta de soporte de la app<br/>card-images/cards__oro__v18-huella.webp"]
+  end
+  H --> SW
   S -- "URL firmada 10 min" --> CS
+  S -- "URL firmada 10 min" --> D
   F -- "documento" --> IDB
   B -- "/catalog?v=N" --> LS
   CS --> M
@@ -199,35 +205,50 @@ flowchart TB
 |---|---|---|
 | **Imágenes** (app web) | Cache Storage `card-images-v1`, una entrada por versión, con la ruta versionada como clave (`/__card-images/cards/tarjeta-oro/v18-….png`). No es una URL real: no sale del navegador | **Igual** |
 | Cómo se muestran | Como `blob:` creado desde esa caché; sin clic derecho ni arrastre | **Igual** |
+| Versiones viejas | Se borran solas: cuando llega un catálogo del servidor, la app borra las versiones que ya no están en él («caché de imágenes: 1 versión vieja borrada») | **Igual** |
 | **Catálogo** | IndexedDB `firestore/[DEFAULT]/<proyecto>/main`, lo maneja el SDK de Firestore (caché persistente) | localStorage `catalog-file:catalog_version` (en Azure, `catalog-file:azure_catalog_version`), ~1 KB, lo maneja nuestro código |
 | Señal de versión | IndexedDB `firebase_remote_config` (solo el número, se muestra en pantalla) | IndexedDB `firebase_remote_config`: es el aviso |
+| **Página** (service worker `sw.js`) | Cache Storage `app-shell-v1`: `/`, `styles.css`, `app.js`, `catalog-mode.js`, `deploy-badge.js`, `firebase-config.js` y los 4 archivos del SDK de Firebase. Primero la red, sin conexión lo guardado | **Igual** |
+| Lo que el service worker **no** guarda | `/images/url`, `/catalog`, `/api/…`, el portal y las URL firmadas del almacén: siempre van a la red | **Igual** |
 | Copia en la caché HTTP del navegador | La descarga con la URL firmada puede quedar en la caché HTTP, con esa URL como clave; esa URL deja de servir a los 10 minutos | Igual, y además `/catalog?v=N`, que es inmutable: al recargar se sirve en 1 ms sin red |
-| Versiones viejas | Se quedan en Cache Storage (pendiente: borrar las que ya no están en el catálogo) | Igual |
 | Al cerrar la pestaña | Todo lo anterior se conserva; los `blob:` desaparecen | Igual |
-| **App Flutter (web, PoC)** | Imágenes solo en memoria: se vuelven a descargar al reabrir. En iOS y Android, pendiente: caché en disco | No aplica: Flutter usa siempre el documento |
+| **App Flutter en iOS y Android** | Un archivo por versión en la carpeta de soporte de la app (`card-images/`, privada, el sistema no la vacía), con la ruta como nombre. Abre sin conexión con lo que ya tenía; las versiones viejas se borran igual que en web. El catálogo, en la caché de Firestore (activada por defecto en móvil) | No aplica: Flutter usa siempre el documento |
+| App Flutter en web | Imágenes en memoria (en web no hay disco): se vuelven a descargar al reabrir | No aplica |
 
-Ninguna de estas copias contiene una URL que funcione fuera de la app: la clave de Cache Storage es una ruta sin firma, y el catálogo (en IndexedDB o en localStorage) tampoco trae URL.
+Ninguna de estas copias contiene una URL que funcione fuera de la app: la clave de Cache Storage y el nombre de archivo en el móvil son rutas sin firma, y el catálogo tampoco trae URL. `check:images` revisa también `sw.js`.
 
 ### Resultados de la prueba en el navegador
 
-Medido el 15 dic 2026 con dos perfiles de navegador vacíos, uno por modo, contra Firebase real (backend local con App Check en monitoreo, para que el navegador automatizado pueda cargar imágenes).
+Medido el 15 dic 2026 con dos perfiles de navegador vacíos, uno por modo, contra Firebase real (backend local con App Check en monitoreo, para que el navegador automatizado pueda cargar imágenes), con el service worker y el borrado de versiones viejas.
 
 | Paso | Firestore, documento único | Remote Config + archivo |
 |---|---|---|
-| 1 · Primera apertura | 2 imágenes descargadas a Cache Storage (30 KB y 120 KB). Catálogo en IndexedDB `firestore/…/main`. Uso del sitio: 225 KB | 2 imágenes descargadas a Cache Storage (las mismas). Catálogo v60 en localStorage (1 KB). Sin base de Firestore. Uso: 188 KB |
-| 2 · Publicar Tarjeta Oro v16 | Se agrega v16 a Cache Storage (43 KB); v15 sigue ahí. **0,13 s** de la confirmación a la imagen en pantalla | Igual en Cache Storage; catálogo v61 en localStorage. Aviso, catálogo en 0,19 s, imagen: **4,4 s** de la confirmación a la imagen en pantalla |
-| 3 · Recargar | **0 descargas**: catálogo desde IndexedDB e imágenes desde Cache Storage | **0 descargas**: catálogo v61 en 1 ms (caché HTTP) e imágenes desde Cache Storage |
-| 4 · Sin conexión, sin recargar | Imágenes y catálogo siguen en pantalla; estado «desde caché / sin conexión» | Igual; estado «desde caché / sin conexión»* |
-| 4b · Publicar v18 sin conexión y reconectar | Firestore entrega el cambio solo; se descarga v18 | Nuestro código vuelve a consultar Remote Config al reconectar: «catálogo v63 descargado (al volver la conexión)» en 0,23 s y se descarga v18 |
-| 5 · Sin conexión y **recargar** | La página no abre (no hay service worker) | La página no abre (no hay service worker) |
-
-\* Remote Config no informa si hay conexión: la app usa el estado del navegador (`navigator.onLine`). Se agregó al hacer esta prueba; antes mostraba «en vivo» sin conexión.
+| 1 · Primera apertura | 2 imágenes a Cache Storage; catálogo en IndexedDB; página y SDK en `app-shell-v1` (~1 MB, una vez) | Las mismas 2 imágenes; catálogo en localStorage (1 KB); sin base de Firestore |
+| 2 · Publicar Tarjeta Oro | Se descarga la versión nueva y **se borra la anterior**. **0,11 s** de la confirmación a la imagen en pantalla | Igual en Cache Storage; catálogo en 0,16 s tras el aviso. **5,2 s** de la confirmación a la imagen en pantalla |
+| 3 · Recargar | **0 descargas**: catálogo desde IndexedDB e imágenes desde Cache Storage | **0 descargas**: catálogo en 1 ms (caché HTTP) e imágenes desde Cache Storage |
+| 4 · Sin conexión, sin recargar | Todo sigue en pantalla; «desde caché / sin conexión» | Igual |
+| 4b · Publicar sin conexión y reconectar | Firestore entrega el cambio solo; se descarga la versión nueva y se borra la vieja | Nuestro código consulta al reconectar: catálogo en 0,16 s; se descarga la versión nueva y se borra la vieja |
+| 5 · Sin conexión y **recargar** | **Abre**: página del service worker, catálogo de IndexedDB, imágenes de Cache Storage, 0 descargas, «desde caché / sin conexión» | **Abre**: igual, con el catálogo de localStorage |
+| 6 · Reconectar y publicar | Firestore entrega el cambio en **0,12 s** | El canal en tiempo real de Remote Config **no se recuperó en 4 minutos**; al volver a primer plano o reabrir, la app se pone al día |
 
 **Qué se concluye:**
 
-- Imágenes: mismo lugar, mismo tamaño y misma regla en los dos escenarios. Cada versión se descarga **una vez por navegador**.
-- Catálogo: Firestore lo guarda y lo sincroniza solo. Con Remote Config lo guarda y lo actualiza nuestro código (localStorage, reintento al volver a primer plano y al reconectar).
-- Abrir sin conexión **desde cero** no funciona en la app web en ningún escenario: hace falta un service worker (PWA) que guarde la página. Los datos ya están en el navegador. En las apps nativas no aplica, porque la app está instalada.
+- Imágenes: mismo lugar, mismo tamaño y misma regla en los dos escenarios. Cada versión se descarga **una vez por navegador** y las viejas se borran.
+- La app web **abre sin conexión** en los dos escenarios gracias al service worker.
+- Catálogo: Firestore lo guarda y lo sincroniza solo, también después de abrir sin conexión. Con Remote Config lo guarda y lo actualiza nuestro código.
+- **Nuevo punto débil de Remote Config:** si la app abrió sin conexión, el SDK deja el canal en tiempo real esperando reintentos cada vez más espaciados (los guarda entre aperturas) y tarda minutos en volver. Volver a suscribirse no lo acelera (probado). La app se pone al día al reconectar, al volver a primer plano y al reabrir, pero entre medio un retiro urgente puede no llegar. Firestore no tiene este problema.
+
+### Caché en disco de Flutter (iOS y Android)
+
+`mobile/lib/image_disk_cache_io.dart`, con pruebas en `mobile/test/image_disk_cache_test.dart` (`flutter test`: 5 de 5):
+
+- sin archivo, devuelve vacío y la app descarga;
+- guarda y lee los mismos bytes, con la ruta como nombre y sin URL;
+- lo guardado sigue ahí en la próxima apertura;
+- borra las versiones que ya no están en el catálogo, y los temporales de escrituras interrumpidas;
+- rechaza rutas que saldrían de la carpeta (`../`).
+
+Las pruebas corren en la máquina virtual de Dart, la misma base que en iOS y Android. Falta probarla en un teléfono o un simulador (en este equipo no hay ninguno configurado). En la pantalla, **Imágenes: red · disco** muestra cuántas se bajaron y cuántas salieron del disco.
 
 ---
 
@@ -277,7 +298,8 @@ Necesitas un navegador normal: los navegadores automatizados no obtienen el toke
    - **Local storage → catalog-file:catalog_version**: solo en Remote Config.
 2. DevTools → **Network** → **Offline** (sin recargar): las dos siguen mostrando todo y la píldora pasa a **desde caché / sin conexión**.
 3. Publica desde el portal (en otra ventana, con conexión) y vuelve a **No throttling**: documento único se pone al día solo; Remote Config muestra `catálogo vN descargado (al volver la conexión)`.
-4. Recargar sin conexión **no** abre la página en ningún escenario: la PoC web no tiene service worker (ver [sección 4](#4-dónde-quedan-las-imágenes-y-el-catálogo-en-el-dispositivo)).
+4. Con **Offline** puesto, **recarga**: la app abre igual (service worker), con el catálogo y las imágenes guardados. En **Application → Cache Storage → app-shell-v1** está la página; en **Service workers**, `sw.js` activo.
+5. Publica dos veces seguidas y mira **card-images-v1**: queda solo la versión vigente de cada tarjeta.
 
 ### Prueba 7 · Ninguna URL usable
 
@@ -341,7 +363,7 @@ Medidos el 15 dic 2026 en **Azure Container Apps** (los dos despliegues), con un
 | Respuesta del backend al publicar o retirar* | 1,6–2,5 s | 1,6–2,5 s | 1,3–1,7 s | 1,3–1,7 s |
 | Aviso en la app después de esa respuesta | ~2 ms (llega antes) | 0,1–1,1 s | ~2 ms (llega antes) | 0,4–3,3 s |
 | Lecturas de Firestore por la app | 1 por apertura | 0 | 1 por apertura | 0 |
-| `check:images` | 22 de 22 | (incluido) | 21 de 21 | (incluido) |
+| `check:images` | 23 de 23 | (incluido) | 22 de 22 | (incluido) |
 
 \* El backend escribe siempre todo (Firestore, archivo de catálogo y señal de Remote Config), así que su tiempo es el mismo en los dos escenarios. Con documento único el aviso de Firestore llega a la app **antes** de que el portal reciba la respuesta, porque el backend todavía está publicando el archivo y la señal de Remote Config.
 
