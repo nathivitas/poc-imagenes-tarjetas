@@ -636,7 +636,9 @@ Se compiló la misma app con `BACKEND_URL` del despliegue de Firebase en Contain
 
 - El **catálogo llega en vivo** desde Firestore (las reglas permiten leerlo; App Check de Firestore está en monitoreo).
 - **Ninguna imagen carga**: el backend responde 401 a `/images/url` porque la app de Android no envía token de App Check. No se guarda nada en disco.
-- Es el comportamiento buscado: hasta que la app de Android tenga App Check (Play Integrity), los backends desplegados no le entregan imágenes.
+- Es el comportamiento buscado: sin App Check, los backends desplegados no le entregan imágenes.
+
+**Actualización (15 dic 2026): con App Check, sí.** Ver [9.8](#98-app-check-en-android-proveedor-de-depuración): con el proveedor de depuración, la misma app recibe las imágenes del backend desplegado, que sigue exigiendo App Check.
 
 ### 9.6 Problemas encontrados en la prueba y corregidos
 
@@ -648,12 +650,49 @@ Se compiló la misma app con `BACKEND_URL` del despliegue de Firebase en Contain
 
 ### 9.7 Pendiente para producción en Android
 
-1. **Registrar la app de Android en Firebase** (`flutterfire configure`) y usar sus opciones en lugar de las de la app web.
-2. **App Check con Play Integrity** en la app de Android (y el proveedor de depuración, con su token registrado en la consola, para emuladores y pruebas). Sin esto, los backends desplegados no le entregan imágenes (9.5).
+1. ~~Registrar la app de Android en Firebase~~ **Hecho** (`npm run setup:appcheck:android`, [9.8](#98-app-check-en-android-proveedor-de-depuración)).
+2. **App Check:** ~~proveedor de depuración para emuladores y pruebas~~ **hecho** (9.8). Falta **Play Integrity** para la versión de producción: agregar la huella SHA-256 del certificado de firma a la app de Android en Firebase, habilitar la API de Play Integrity, vincular la app en Google Play Console y probar en un teléfono real (un emulador no pasa Play Integrity). El código ya usa Play Integrity en las versiones release.
 3. **Probar en un teléfono real** y medir con el reloj sincronizado por la red.
 4. **iOS:** lo mismo con App Attest; requiere Xcode completo y CocoaPods (no están en el equipo de pruebas).
 
 La caché en disco y la apertura sin conexión ya están implementadas y probadas; no dependen de estos pasos.
+
+### 9.8 App Check en Android (proveedor de depuración)
+
+Cada plataforma prueba «soy la app oficial» de una forma distinta:
+
+| Plataforma | Proveedor de App Check | Estado |
+|---|---|---|
+| Web | reCAPTCHA Enterprise | Funciona |
+| Android, versión de depuración (emulador y pruebas) | **Proveedor de depuración**: la app presenta un token registrado en la consola de Firebase | **Funciona** (15 dic 2026) |
+| Android, versión de producción (release) | **Play Integrity**: Google comprueba que es la app oficial, sin modificar, en un teléfono genuino | Código listo; falta la configuración en Google Play y un teléfono real (9.7) |
+| iOS | App Attest | Pendiente (requiere Xcode) |
+
+**Configurarlo (una vez por proyecto):**
+
+```bash
+npm run setup:appcheck:android        # registra la app de Android en Firebase y un token de depuración en App Check
+npm run mobile:config -- --backend https://poc-tarjetas-firebase.wonderfulwave-86a38bcd.eastus2.azurecontainerapps.io
+cd mobile && flutter run -d emulator-5554 --dart-define-from-file=config.json
+```
+
+- `setup:appcheck:android` registra el paquete `com.poc.tarjetas.tarjetas_app` en el proyecto de Firebase, genera un token de depuración, lo registra en App Check y lo escribe en `.env` (`FIREBASE_ANDROID_APP_ID`, `APP_CHECK_ANDROID_DEBUG_TOKEN`). Se puede repetir sin riesgo.
+- `mobile:config` los copia a `mobile/config.json`. **Los dos archivos están fuera de git**, y `deploy:aca` no los copia a los contenedores.
+- En Android, la app se inicia con la app de Android registrada (no con la web) y activa App Check: proveedor de depuración en las versiones de depuración, Play Integrity en las de producción. Cada pedido de imagen lleva el token.
+
+> **El token de depuración es un secreto:** quien lo tenga pasa App Check como si fuera la app oficial. No se sube a git ni se comparte. Para revocarlo: consola de Firebase → **App Check → Apps → Tarjetas (Android) → ⋮ → Administrar tokens de depuración**, y volver a ejecutar `setup:appcheck:android` para crear otro.
+
+**Resultado (emulador, datos borrados, backend desplegado con App Check exigido):**
+
+| Prueba | Resultado |
+|---|---|
+| Recuadro App Check de la app | **verificado ✓** (antes: «desactivado») |
+| Imágenes desde el backend desplegado | Las 2 del canal Persona descargadas (`Imágenes: red · disco 2 · 0`); antes, 401 |
+| Pedido sin token o con un token inventado | 401: la protección sigue igual |
+
+![App Flutter en el emulador con App Check verificado y las imágenes del backend desplegado](img/android/09-app-check-verificado.png)
+
+Con esto, el teléfono ya no necesita el backend local para la mayoría de las pruebas. El backend local sigue sirviendo para la prueba de **backend caído** (sección 10), porque el desplegado no se puede apagar desde el equipo.
 
 ---
 
@@ -670,8 +709,9 @@ Las secciones anteriores prueban el camino feliz. Esta prueba qué pasa cuando a
 **Teléfono:** el emulador de Android **con ventana**, para usarlo con el mouse (preparación en la [sección 9.2](#92-preparar-el-equipo-una-sola-vez-macos)):
 
 ```bash
-# 1. Backend local para el teléfono (otra terminal, desde la raíz del proyecto). Se usa uno local porque
-#    el desplegado exige App Check, y la app de Android todavía no lo tiene (sección 9.5).
+# 1. Backend local para el teléfono (otra terminal, desde la raíz del proyecto). Se usa uno local para
+#    poder apagarlo en la prueba de backend caído. Para lo demás, el teléfono puede usar el desplegado
+#    con App Check (sección 9.8).
 PORT=3100 IMAGE_APPCHECK=monitor npm start
 
 # 2. Emulador con ventana (sin -no-window)

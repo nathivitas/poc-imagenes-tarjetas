@@ -31,7 +31,8 @@
     "setup:cors": "node backend/scripts/setup-cors.js",
     "deploy:aca": "node backend/scripts/deploy-aca.js",
     "teardown:azure": "node backend/scripts/teardown-azure.js",
-    "rebuild:azure": "node backend/scripts/rebuild-azure.js"
+    "rebuild:azure": "node backend/scripts/rebuild-azure.js",
+    "setup:appcheck:android": "node backend/scripts/setup-appcheck-android.js"
   },
   "dependencies": {
     "@azure/identity": "^4.14.1",

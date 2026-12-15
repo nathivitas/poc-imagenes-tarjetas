@@ -28,6 +28,9 @@ const _cfg = (
   authDomain: String.fromEnvironment('FIREBASE_AUTH_DOMAIN'),
   bucket: String.fromEnvironment('STORAGE_BUCKET'),
   appCheckKey: String.fromEnvironment('APP_CHECK_SITE_KEY'),
+  // Android (npm run setup:appcheck:android): app registrada en Firebase y token de depuración de App Check
+  androidAppId: String.fromEnvironment('FIREBASE_ANDROID_APP_ID'),
+  androidDebugToken: String.fromEnvironment('APP_CHECK_ANDROID_DEBUG_TOKEN'),
   backendUrl: String.fromEnvironment('BACKEND_URL', defaultValue: 'http://localhost:3000'),
   // document: un solo documento con el catálogo (1 lectura por apertura) | collection: 1 lectura por producto
   catalogMode: String.fromEnvironment('CATALOG_MODE', defaultValue: 'document'),
@@ -49,7 +52,7 @@ Future<Uint8List> _loadImage(CatalogCard card) => _images.putIfAbsent(card.image
         return cached;
       }
       String? token;
-      if (kIsWeb && _cfg.appCheckKey.isNotEmpty) {
+      if (_appCheckOn) {
         token = await FirebaseAppCheck.instance.getToken().catchError((Object _) => null);
       }
       final q = 'productId=${Uri.encodeQueryComponent(card.id)}&v=${card.imageVersion}';
@@ -78,6 +81,13 @@ void Function(String)? _logEvent;
 /// Para borrar versiones viejas cuando se descarga una vigente (la anterior se conserva hasta entonces).
 void Function()? _pruneAfterDownload;
 
+/// App Check activo: en web con reCAPTCHA Enterprise; en Android con el proveedor de depuración (debug)
+/// o Play Integrity (release). En las demás plataformas todavía no está configurado.
+bool get _isAndroid => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+bool get _appCheckOn =>
+    (kIsWeb && _cfg.appCheckKey.isNotEmpty) ||
+    (_isAndroid && _cfg.androidAppId.isNotEmpty && (!kDebugMode || _cfg.androidDebugToken.isNotEmpty));
+
 /// Estado de App Check que muestra la pantalla.
 final appCheckStatus = ValueNotifier<String>('—');
 
@@ -87,12 +97,12 @@ Future<void> main() async {
     runApp(const _MissingConfig());
     return;
   }
-  // Hoy la app corre en web con la app web registrada. Para iOS/Android se registran
-  // sus apps en Firebase (flutterfire configure) y se usan sus propias opciones.
+  // En Android se usa la app de Android registrada en Firebase (si está configurada): App Check
+  // emite el token para esa app. En web y en las demás plataformas, la app web.
   await Firebase.initializeApp(
     options: FirebaseOptions(
       apiKey: _cfg.apiKey,
-      appId: _cfg.appId,
+      appId: _isAndroid && _cfg.androidAppId.isNotEmpty ? _cfg.androidAppId : _cfg.appId,
       projectId: _cfg.projectId,
       messagingSenderId: _cfg.senderId,
       authDomain: _cfg.authDomain,
@@ -101,9 +111,15 @@ Future<void> main() async {
   );
 
   // App Check antes de usar Firestore: cada lectura lleva el token de la app oficial.
-  if (kIsWeb && _cfg.appCheckKey.isNotEmpty) {
+  if (_appCheckOn) {
     try {
-      await FirebaseAppCheck.instance.activate(providerWeb: ReCaptchaEnterpriseProvider(_cfg.appCheckKey));
+      await FirebaseAppCheck.instance.activate(
+        providerWeb: kIsWeb ? ReCaptchaEnterpriseProvider(_cfg.appCheckKey) : null,
+        // Depuración: el token registrado en la consola (emulador). Release: Play Integrity (teléfono real).
+        providerAndroid: kDebugMode
+            ? AndroidDebugProvider(debugToken: _cfg.androidDebugToken)
+            : const AndroidPlayIntegrityProvider(),
+      );
       appCheckStatus.value = 'verificando…';
       FirebaseAppCheck.instance
           .getToken()

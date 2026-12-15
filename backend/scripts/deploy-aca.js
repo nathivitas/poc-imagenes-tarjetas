@@ -40,7 +40,9 @@ const ROLES = {
 };
 // Variables de .env que no van al contenedor
 const SKIP_ENV = new Set(['PORT', 'GOOGLE_APPLICATION_CREDENTIALS', 'FIREBASE_SERVICE_ACCOUNT_JSON',
-  'FIRESTORE_EMULATOR_HOST', 'FIREBASE_STORAGE_EMULATOR_HOST']);
+  'FIRESTORE_EMULATOR_HOST', 'FIREBASE_STORAGE_EMULATOR_HOST',
+  // Solo para la app de Android en pruebas: el backend no los usa y el token de depuración no debe salir del equipo
+  'FIREBASE_ANDROID_APP_ID', 'APP_CHECK_ANDROID_DEBUG_TOKEN']);
 const SECRET = 'firebase-service-account';
 const SHARED = 'poc-tarjetas'; // sufijo de los recursos compartidos
 const overrides = Object.fromEntries(o.set.map((kv) => {

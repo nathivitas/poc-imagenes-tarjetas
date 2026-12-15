@@ -315,6 +315,19 @@
   td.c, th.c { text-align: center; }
   .sc h3 .tag { white-space: nowrap; }
   .matrix td, .matrix th { padding-top: 3pt; padding-bottom: 3pt; }
+
+  .sc svg { margin: 2pt 0 4pt; }
+  .meta .tag b { color: var(--ink); }
+  .stack td:first-child { font-weight: 600; white-space: nowrap; }
+  .cost-tag { float: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .callout.az { border-color: #0078d4; background: #e8f1fc; }
+  .callout.goog { border-color: #e8710a; background: #fdeee6; }
+  .kpi .v { font-weight: 600; font-size: 16pt; line-height: 1.1; }
+  h3 { font-weight: 600; font-size: 11pt; line-height: 1.3; }
+  .callout.ok-box { border-color: var(--good); background: #e9f5ec; }
+  td.c, th.c { text-align: center; }
+  .sc h3 .tag { white-space: nowrap; }
+  .matrix td, .matrix th { padding-top: 3pt; padding-bottom: 3pt; }
 </style>
 </head>
 <body>
@@ -829,7 +842,7 @@
   <tr><td>12</td><td>Portal sin URL</td><td class="ok">Cumplido</td><td>El listado no trae URL; las miniaturas llegan como bytes con sesión (401 sin ella). <code>check:images</code>: 23 de 23 (Firebase) y 22 de 22 (Azure) en Container Apps.</td></tr>
   <tr><td>13</td><td>Remote Config + archivo (A2 y B sin Front Door)</td><td class="ok">Cumplido</td><td>En los dos despliegues: señal en la app 0,1–1,1 s (Firebase) y 0,4–3,3 s (Azure) después de la respuesta del backend; Firestore, ~2 ms. 0 lecturas de Firestore. Sin App Check, <code>/catalog</code> → 401. En pestañas en segundo plano la señal se pausa.</td></tr>
   <tr><td>14</td><td>Ninguna URL usable en Container Apps</td><td class="ok">Cumplido</td><td>Navegador automatizado sin token de App Check: ve las tarjetas sin imagen (documento) o sin catálogo (Remote Config). Ver <i>Cómo probar los escenarios</i>.</td></tr>
-  <tr><td>15</td><td>App Flutter en Android (emulador)</td><td class="ok">Cumplido</td><td>Android 16 en emulador, contra Firebase real y backend local: catálogo en vivo (~0,12–0,15 s), imágenes en disco (al reabrir: 0 descargas), abre en modo avión, se pone al día al reconectar y borra versiones viejas. Contra el backend desplegado: catálogo sí, imágenes 401 (falta App Check con Play Integrity). Detalle y capturas: guía de pruebas, sección 9.</td></tr>
+  <tr><td>15</td><td>App Flutter en Android (emulador)</td><td class="ok">Cumplido</td><td>Android 16 en emulador, contra Firebase real y backend local: catálogo en vivo (~0,12–0,15 s), imágenes en disco (al reabrir: 0 descargas), abre en modo avión, se pone al día al reconectar y borra versiones viejas. Con App Check (proveedor de depuración) recibe las imágenes del backend desplegado, que exige App Check; sin token, 401. Ante fallas muestra la imagen anterior marcada y reintenta sola. Detalle y capturas: guía de pruebas, secciones 9 y 10. Detalle y capturas: guía de pruebas, sección 9.</td></tr>
 </table>
 
 <h3>Aprendizajes</h3>
@@ -867,7 +880,7 @@
   <li><b>Seguridad y Cumplimiento:</b> confirmar que el catálogo (sin datos personales) puede vivir en Firebase.</li>
   <li><b>Datos reales:</b> productos, versiones y usuarios por canal, para recalcular costos y el umbral de 5 GB.</li>
   <li><b>Optimizar:</b> App Check con token largo en web. (El catálogo en un documento ya está implementado.)</li>
-  <li><b>App móvil nativa:</b> registrar las apps de Android e iOS en Firebase, App Check con Play Integrity y App Attest, y probar en teléfonos reales. Android ya se probó en emulador (caché en disco y apertura sin conexión); iOS falta.</li>
+  <li><b>App móvil nativa:</b> la app de Android ya está registrada en Firebase y pasa App Check con el proveedor de depuración (emulador, contra el backend desplegado). Falta Play Integrity para producción (Google Play Console y un teléfono real) y la app de iOS con App Attest (requiere Xcode).</li>
   <li><b>PowerApps:</b> conector personalizado contra el backend en Container Apps.</li>
 </ul>
 

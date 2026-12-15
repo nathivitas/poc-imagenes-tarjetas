@@ -189,6 +189,7 @@ npm run setup:real -- <project-id-de-firebase>    # proyecto Firebase y app web
 npm run setup:azure                               # cuenta de almacenamiento y contenedor
 npm run setup:entra                               # inicio de sesión del portal con Entra ID
 npm run setup:appcheck                            # App Check para la app (usa la sesión de npx firebase login)
+npm run setup:appcheck:android                    # opcional: App Check para la app Flutter en Android (token de depuración)
 npm run setup:cors                                # permite que las páginas web y Flutter lean las imágenes
 ```
 
@@ -247,7 +248,7 @@ flutter run -d web-server --web-port 5050 --dart-define-from-file=config.json
 
 **Si algo se rompe** (sin internet, backend caído, primera apertura sin conexión), las apps web y Flutter muestran la versión anterior de la imagen marcada como «imagen anterior · reintentando», reintentan solas y nunca dejan una tarjeta en blanco. Cómo probarlo con el emulador de Android y DevTools, y resultados: [guía de pruebas, sección 10](docs/guia-de-pruebas.md#10-pruebas-de-falla-sin-internet-y-backend-caído).
 
-**En Android:** la app se probó en un emulador (Android 16), de punta a punta: catálogo en vivo, imágenes guardadas en disco, apertura en modo avión, puesta al día al reconectar y borrado de versiones viejas. Preparación del equipo, comandos, capturas y resultados en la [guía de pruebas, sección 9](docs/guia-de-pruebas.md#9-prueba-de-la-app-flutter-en-android-emulador). Para producción falta registrar la app de Android en Firebase y App Check con Play Integrity.
+**En Android:** la app se probó en un emulador (Android 16), de punta a punta: catálogo en vivo, imágenes guardadas en disco, apertura en modo avión, puesta al día al reconectar y borrado de versiones viejas. Preparación del equipo, comandos, capturas y resultados en la [guía de pruebas, sección 9](docs/guia-de-pruebas.md#9-prueba-de-la-app-flutter-en-android-emulador). **App Check en Android** funciona con el proveedor de depuración (`npm run setup:appcheck:android`): el emulador recibe las imágenes del backend desplegado, que exige App Check ([sección 9.8](docs/guia-de-pruebas.md#98-app-check-en-android-proveedor-de-depuración)). Para producción falta Play Integrity: configuración en Google Play y un teléfono real.
 
 Cuando aparece `Flutter run key commands`, abre http://localhost:5050 en el navegador (sirve cualquiera, no solo Chrome). Publica desde el portal y la tarjeta cambia en vivo, igual que en la app web. Para detenerla: `q` en esa ventana de PowerShell.
 

@@ -8,6 +8,8 @@ const keys = [
   'FIREBASE_AUTH_DOMAIN', 'FIREBASE_MESSAGING_SENDER_ID', 'APP_CHECK_SITE_KEY',
 ];
 const cfg = Object.fromEntries(keys.map((k) => [k, readEnv(k)]));
+// Android con App Check (npm run setup:appcheck:android): id de la app de Android y token de depuración
+for (const k of ['FIREBASE_ANDROID_APP_ID', 'APP_CHECK_ANDROID_DEBUG_TOKEN']) if (readEnv(k)) cfg[k] = readEnv(k);
 // Backend que entrega las URL firmadas y catálogo que escucha la app
 //   npm run mobile:config -- --backend https://poc-tarjetas-azure….azurecontainerapps.io --prefix azure_
 const arg = (n) => (process.argv.includes(n) ? process.argv[process.argv.indexOf(n) + 1] : undefined);
