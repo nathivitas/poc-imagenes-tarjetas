@@ -31,15 +31,18 @@ Dos despliegues en Azure Container Apps. Cada uno tiene su portal, su catálogo 
 
 | | Imágenes en **Firebase** (naranja) | Imágenes en **Azure** (azul) |
 |---|---|---|
-| App · documento único | [abrir](https://poc-tarjetas-firebase.wonderfulwave-86a38bcd.eastus2.azurecontainerapps.io/?modo=documento) | [abrir](https://poc-tarjetas-azure.wonderfulwave-86a38bcd.eastus2.azurecontainerapps.io/?modo=documento) |
-| App · Remote Config | [abrir](https://poc-tarjetas-firebase.wonderfulwave-86a38bcd.eastus2.azurecontainerapps.io/?modo=remoteconfig) | [abrir](https://poc-tarjetas-azure.wonderfulwave-86a38bcd.eastus2.azurecontainerapps.io/?modo=remoteconfig) |
-| App · colección | [abrir](https://poc-tarjetas-firebase.wonderfulwave-86a38bcd.eastus2.azurecontainerapps.io/?modo=coleccion) | [abrir](https://poc-tarjetas-azure.wonderfulwave-86a38bcd.eastus2.azurecontainerapps.io/?modo=coleccion) |
-| Portal de publicación | [abrir](https://poc-tarjetas-firebase.wonderfulwave-86a38bcd.eastus2.azurecontainerapps.io/admin.html) | [abrir](https://poc-tarjetas-azure.wonderfulwave-86a38bcd.eastus2.azurecontainerapps.io/admin.html) |
+| App · documento único | `<app-firebase>/?modo=documento` | `<app-azure>/?modo=documento` |
+| App · Remote Config | `<app-firebase>/?modo=remoteconfig` | `<app-azure>/?modo=remoteconfig` |
+| App · colección | `<app-firebase>/?modo=coleccion` | `<app-azure>/?modo=coleccion` |
+| Portal de publicación | `<app-firebase>/admin.html` | `<app-azure>/admin.html` |
 | Catálogo en Firestore | `cardProducts` · `catalogView/current` | `azure_cardProducts` · `azure_catalogView/current` |
 | Señal en Remote Config | `catalog_version` | `azure_catalog_version` |
 | Archivo de catálogo | `catalog/vN.json` en Cloud Storage | `catalog/vN.json` en Azure Blob |
 
-> Las direcciones cambian si se reconstruye Azure (`npm run rebuild:azure`); el script muestra las nuevas.
+> **`<app-firebase>` y `<app-azure>`** son las direcciones de los Container Apps `poc-tarjetas-firebase` y `poc-tarjetas-azure`. No se escriben en esta guía porque **cambian cada vez que se crea el entorno** (`npm run rebuild:azure`). Para obtenerlas:
+> - al terminar, `npm run deploy:aca` y `npm run rebuild:azure` muestran las URL de cada app;
+> - o en cualquier momento: `az containerapp show -g rg-poc-tarjetas -n poc-tarjetas-firebase --query properties.configuration.ingress.fqdn -o tsv` (y lo mismo con `poc-tarjetas-azure`), anteponiendo `https://`;
+> - o en el portal de Azure: grupo `rg-poc-tarjetas` → Container App → **URL de la aplicación**.
 > El portal exige iniciar sesión con Microsoft y el rol `CardImages.Publish`. La app no pide sesión.
 
 ---
@@ -473,7 +476,7 @@ Para el despliegue de Azure, `check:images` usa su almacén y su catálogo:
 
 ```powershell
 $env:IMAGE_STORE="azure"; $env:CATALOG_PREFIX="azure_"
-npm run check:images -- --url https://poc-tarjetas-azure.wonderfulwave-86a38bcd.eastus2.azurecontainerapps.io
+npm run check:images -- --url <app-azure>
 Remove-Item Env:IMAGE_STORE, Env:CATALOG_PREFIX
 ```
 
@@ -672,7 +675,7 @@ Cada plataforma prueba «soy la app oficial» de una forma distinta:
 
 ```bash
 npm run setup:appcheck:android        # registra la app de Android en Firebase y un token de depuración en App Check
-npm run mobile:config -- --backend https://poc-tarjetas-firebase.wonderfulwave-86a38bcd.eastus2.azurecontainerapps.io
+npm run mobile:config -- --backend <app-firebase>
 cd mobile && flutter run -d emulator-5554 --dart-define-from-file=config.json
 ```
 
@@ -703,8 +706,8 @@ Las secciones anteriores prueban el camino feliz. Esta prueba qué pasa cuando a
 ### 10.1 Preparar las pantallas
 
 **App web y portal:** en Chrome, el despliegue de Firebase (franja naranja):
-- App: <https://poc-tarjetas-firebase.wonderfulwave-86a38bcd.eastus2.azurecontainerapps.io/?modo=documento>
-- Portal: <https://poc-tarjetas-firebase.wonderfulwave-86a38bcd.eastus2.azurecontainerapps.io/admin.html>
+- App: `<app-firebase>/?modo=documento`
+- Portal: `<app-firebase>/admin.html`
 
 **Teléfono:** el emulador de Android **con ventana**, para usarlo con el mouse (preparación en la [sección 9.2](#92-preparar-el-equipo-una-sola-vez-macos)):
 
